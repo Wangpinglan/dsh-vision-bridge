@@ -1,0 +1,69 @@
+{
+  "name": "@wangpinglan/dsh-vision-bridge",
+  "version": "0.1.0",
+  "description": "Let a text-only DSH model read images on demand through a per-agent read_image variant backed by an external OpenAI-compatible vision model",
+  "license": "MIT",
+  "author": "wangpinglan",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wangpinglan/dsh-vision-bridge.git"
+  },
+  "homepage": "https://github.com/wangpinglan/dsh-vision-bridge",
+  "bugs": {
+    "url": "https://github.com/wangpinglan/dsh-vision-bridge/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "vision",
+    "image",
+    "read-image",
+    "multimodal",
+    "qwen-vl",
+    "llama.cpp"
+  ],
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.4"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": ">=0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": "^3.18.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}

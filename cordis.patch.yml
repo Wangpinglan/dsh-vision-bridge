@@ -1,0 +1,18 @@
+# dsh-vision-bridge bundle patch.
+#
+# Mounts the vision-bridge plugin under the stable row id `dsh-vision-bridge`.
+# The plugin keeps user images as real attachments (the GUI shows thumbnails),
+# replaces image blocks with text placeholders at the LLM request boundary for
+# the configured providers, and installs a per-agent `read_image` variant that
+# answers with a description from an external OpenAI-compatible vision model.
+#
+# No config is declared here on purpose: the published default is inert until
+# the user fills `baseUrl` and `model` in Settings → Plugins → Vision bridge.
+# Leaving `providers` empty makes the plugin bridge only routes whose declared
+# `input` is explicitly text-only; set it (e.g. `providers: ['strata']`) to
+# bridge a route that still declares image input so the GUI keeps accepting
+# uploads.
+
+- insert:
+    - id: dsh-vision-bridge
+      name: '@wangpinglan/dsh-vision-bridge'

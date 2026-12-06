@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Vision bridge",
+    "description": "Let a text-only model read images on demand through read_image: an external OpenAI-compatible vision model produces the description, while the image stays as a thumbnail in the conversation.",
+    "detail": "docs/DETAIL.md"
+  }
+}

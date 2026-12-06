@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "视觉桥接",
+    "description": "让纯文本模型通过 read_image 工具主动看图：由外部 OpenAI 兼容视觉模型生成描述，图像仍以缩略图留在对话里。",
+    "detail": "docs/DETAIL.md"
+  }
+}

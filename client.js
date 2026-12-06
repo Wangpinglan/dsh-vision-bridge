@@ -1,0 +1,266 @@
+/**
+ * dsh-vision-bridge 客户端半：在 Plugins 页给本插件提供配置表单。
+ *
+ * 两条入口：
+ *  - `plugins.bundle.config`（bundle 详情页，无需再点行）：Owner 只传 `view`，
+ *    不传 `form`，所以这里通过 `configForms` 服务（`whileServed`）拿到该 entry
+ *    的共享表单；
+ *  - `plugins.row.config`（row 详情页）：Owner 直接传 `ConfigPageForm`。
+ *
+ * 表单编辑的是 Host 侧 profile patch 层的插件行 config，字段对应 index.js 的
+ * Config schema。写入走 Host 的 settings 通道（revision 栅栏），不另存一份配置。
+ *
+ * @module @wangpinglan/dsh-vision-bridge/client
+ */
+window.__ModuleLoader__.load({
+  id: '@wangpinglan/dsh-vision-bridge',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+
+    /** settings namespace：profile patch 里本插件行的 entry id。 */
+    const NAMESPACE = 'dsh-vision-bridge'
+    /** row 级配置 slot key：`<package name>#<row id>`。 */
+    const ROW_KEY = '@wangpinglan/dsh-vision-bridge#dsh-vision-bridge'
+    /** bundle 级配置 slot key：bundle 的包名。 */
+    const BUNDLE_KEY = '@wangpinglan/dsh-vision-bridge'
+    /** 客户端 locale 命名空间。 */
+    const NS = 'visionBridge'
+
+    const zh = {
+      summary: '视觉模型 {model} · {baseUrl}',
+      baseUrl: '视觉服务地址',
+      baseUrlHint: 'OpenAI 兼容的 /v1 基址',
+      model: '视觉模型名',
+      modelHint: '例如 qwen3-vl-4b',
+      apiKey: 'API Key',
+      apiKeyHint: '本地 llama-server 通常留空',
+      prompt: '描述指令',
+      promptHint: '留空使用内置默认指令',
+      maxTokens: '最大生成 token',
+      maxTokensHint: '单张图片描述的上限，默认 768',
+      providers: '生效的 provider',
+      providersHint: '逗号分隔，例如 strata；留空表示按路由模态自动判定',
+      save: '保存',
+      saving: '保存中…',
+      reset: '恢复默认',
+      saved: '已保存',
+      failed: '保存失败',
+      loading: '配置加载中… (v2)',
+      unavailable: '当前 Host 未提供该插件的配置',
+      readOnly: '当前 profile 不可写',
+    }
+    const en = {
+      summary: 'vision model {model} · {baseUrl}',
+      baseUrl: 'Vision endpoint',
+      baseUrlHint: 'OpenAI-compatible /v1 base URL',
+      model: 'Vision model',
+      modelHint: 'e.g. qwen3-vl-4b',
+      apiKey: 'API key',
+      apiKeyHint: 'Usually empty for a local llama-server',
+      prompt: 'Description prompt',
+      promptHint: 'Leave empty to use the built-in prompt',
+      maxTokens: 'Max tokens',
+      maxTokensHint: 'Upper bound for one image description, default 768',
+      providers: 'Bridged providers',
+      providersHint: 'Comma separated, e.g. strata; empty means auto-detect by route modalities',
+      save: 'Save',
+      saving: 'Saving…',
+      reset: 'Reset to default',
+      saved: 'Saved',
+      failed: 'Save failed',
+      loading: 'Loading configuration… (v2)',
+      unavailable: 'This Host does not expose this plugin\'s configuration',
+      readOnly: 'This profile is not writable',
+    }
+
+    /** 字段定义（key 与 Config schema 同名）。 */
+    function fieldSpecs(tr) {
+      return [
+        { key: 'baseUrl', label: tr('baseUrl', 'Vision endpoint'), hint: tr('baseUrlHint', 'OpenAI-compatible /v1 base URL') },
+        { key: 'model', label: tr('model', 'Vision model'), hint: tr('modelHint', 'e.g. qwen3-vl-4b') },
+        { key: 'apiKey', label: tr('apiKey', 'API key'), hint: tr('apiKeyHint', 'Usually empty for a local llama-server') },
+        { key: 'prompt', label: tr('prompt', 'Description prompt'), hint: tr('promptHint', 'Leave empty to use the built-in prompt'), multiline: true },
+        { key: 'maxTokens', label: tr('maxTokens', 'Max tokens'), hint: tr('maxTokensHint', 'Upper bound for one image description, default 768') },
+        { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Comma separated, e.g. strata; empty means auto-detect by route modalities') },
+      ]
+    }
+
+    /** 单个文本字段。 */
+    function TextField({ field, value, onChange, multiline }) {
+      const style = { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }
+      const input = {
+        padding: '6px 8px',
+        borderRadius: 6,
+        border: '1px solid var(--dsh-border, rgba(128,128,128,.35))',
+        background: 'var(--dsh-input-bg, transparent)',
+        color: 'inherit',
+        fontSize: 13,
+        fontFamily: 'inherit',
+        width: '100%',
+        boxSizing: 'border-box',
+      }
+      const control = multiline
+        ? h('textarea', { value, rows: 3, style: { ...input, resize: 'vertical' }, onChange: e => onChange(e.target.value) })
+        : h('input', { value, style: input, onChange: e => onChange(e.target.value) })
+      return h('label', { style }, h('span', { style: { fontSize: 12, opacity: 0.85 } }, field.label), control,
+        field.hint ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, field.hint) : null)
+    }
+
+    /** providers 字段的 JSON 值 → 输入框文本。 */
+    function providersText(value) {
+      if (Array.isArray(value)) return value.join(', ')
+      return value === undefined || value === null ? '' : String(value)
+    }
+
+    /** 把草稿转换成一类 set 操作。 */
+    function opsFor(draft, fields) {
+      const ops = []
+      for (const field of fields) {
+        if (!Object.hasOwn(draft, field.key)) continue
+        const raw = draft[field.key]
+        if (field.key === 'providers') {
+          ops.push({
+            op: 'set',
+            path: ['providers'],
+            value: String(raw ?? '').split(',').map(s => s.trim()).filter(Boolean),
+          })
+        } else if (field.key === 'maxTokens') {
+          const n = Number(raw)
+          if (Number.isFinite(n)) ops.push({ op: 'set', path: ['maxTokens'], value: n })
+        } else {
+          ops.push({ op: 'set', path: [field.key], value: String(raw ?? '') })
+        }
+      }
+      return ops
+    }
+
+    /** 字段 + 保存/恢复默认/状态行，供两种表单入口共用。 */
+    function Fields({ t, value, writable, mutate, revision, fields }) {
+      const [draft, setDraft] = React.useState({})
+      const [status, setStatus] = React.useState('idle')
+      const tr = (key, fallback) => (typeof t === 'function' ? t(key) : fallback)
+      const read = key => (Object.hasOwn(draft, key) ? draft[key] : (key === 'providers' ? providersText(value[key]) : value[key]))
+      const text = key => {
+        const v = read(key)
+        return v === undefined || v === null ? '' : String(v)
+      }
+      const save = async () => {
+        if (!writable) return
+        setStatus('saving')
+        try {
+          const ops = opsFor(draft, fields)
+          if (ops.length === 0) { setStatus('saved'); return }
+          const ok = await mutate(ops, revision)
+          setStatus(ok ? 'saved' : 'failed')
+          if (ok) setDraft({})
+        } catch {
+          setStatus('failed')
+        }
+      }
+      const reset = async () => {
+        if (!writable) return
+        try {
+          const ok = await mutate(fields.map(field => ({ op: 'unset', path: [field.key] })), revision)
+          setStatus(ok ? 'saved' : 'failed')
+          if (ok) setDraft({})
+        } catch {
+          setStatus('failed')
+        }
+      }
+      return h('div', { style: { maxWidth: 520 } },
+        fields.map(field => h(TextField, {
+          key: field.key,
+          field,
+          value: text(field.key),
+          multiline: field.multiline === true,
+          onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
+        })),
+        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+          h('button', {
+            type: 'button',
+            disabled: !writable || status === 'saving',
+            onClick: save,
+            style: { padding: '6px 14px', borderRadius: 6, cursor: writable ? 'pointer' : 'not-allowed' },
+          }, status === 'saving' ? tr('saving', 'Saving…') : tr('save', 'Save')),
+          h('button', {
+            type: 'button',
+            disabled: !writable || status === 'saving',
+            onClick: reset,
+            style: { padding: '6px 14px', borderRadius: 6, cursor: writable ? 'pointer' : 'not-allowed' },
+          }, tr('reset', 'Reset to default')),
+          status === 'saved' ? h('span', { style: { fontSize: 12, color: 'var(--dsh-success, #2e7d32)' } }, tr('saved', 'Saved')) : null,
+          status === 'failed' ? h('span', { style: { fontSize: 12, color: 'var(--dsh-danger, #c62828)' } }, tr('failed', 'Save failed')) : null,
+          writable ? null : h('span', { style: { fontSize: 12, opacity: 0.6 } }, tr('readOnly', 'This profile is not writable')),
+        ),
+      )
+    }
+
+    /** bundle 详情页表单：数据来自 configForms 服务（ConfigForm 接口）。 */
+    function BundleForm({ form, t }) {
+      const [snap, setSnap] = React.useState(() => form.getSnapshot())
+      React.useEffect(() => form.subscribe(() => setSnap(form.getSnapshot())), [form])
+      const tr = (key, fallback) => (typeof t === 'function' ? t(key) : fallback)
+      if (snap.status === 'loading') return h('p', { style: { opacity: 0.7 } }, tr('loading', 'Loading configuration…'))
+      if (snap.status === 'unavailable') return h('p', { style: { opacity: 0.7 } }, tr('unavailable', 'This Host does not expose this plugin\'s configuration'))
+      return h(Fields, {
+        t,
+        value: snap.value || {},
+        writable: snap.writable !== false,
+        mutate: form.mutate.bind(form),
+        revision: snap.revision,
+        fields: fieldSpecs(tr),
+      })
+    }
+
+    /** row 详情页表单：数据由 Owner 以 ConfigPageForm 传入。 */
+    function RowForm({ form, t }) {
+      const tr = (key, fallback) => (typeof t === 'function' ? t(key) : fallback)
+      const state = form && form.state
+      if (state === undefined) return h('p', { style: { opacity: 0.7 } }, tr('loading', 'Loading configuration…'))
+      if (state.status === 'unavailable') return h('p', { style: { opacity: 0.7 } }, tr('unavailable', 'This Host does not expose this plugin\'s configuration'))
+      return h(Fields, {
+        t,
+        value: state.value || {},
+        writable: state.writable !== false,
+        mutate: (ops, revision) => form.mutate(ops, revision),
+        revision: state.revision,
+        fields: fieldSpecs(tr),
+      })
+    }
+
+    /** 列表与 row 摘要。 */
+    function Summary({ value }) {
+      return h('span', null, `read_image → ${value.model || 'qwen3-vl-4b'} @ ${value.baseUrl || 'http://127.0.0.1:8080/v1'}`)
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'vision-bridge: locale dictionaries')
+        const t = ctx.locale.bind(NS)
+
+        // row 详情页：Owner 直接提供 ConfigPageForm。
+        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+          name: 'plugins.row.config',
+          key: ROW_KEY,
+          locale: NS,
+        }, props => (props.view === 'summary'
+          ? h(Summary, { value: (props.form && props.form.state && props.form.state.value) || {} })
+          : h(RowForm, { form: props.form, t: props.t || t }))))
+
+        // bundle 详情页：Owner 不传 form，必须经 configForms 服务接表单。
+        ctx.inject(['configForms'], (scoped) => {
+          const forms = scoped.configForms
+          if (forms === undefined || typeof forms.get !== 'function' || typeof forms.whileServed !== 'function') return
+          const form = forms.get(NAMESPACE)
+          scoped.effect(() => forms.whileServed([NAMESPACE], () => scoped.slots.inject('plugins.bundle.config', () => scoped.slots.register({
+            name: 'plugins.bundle.config',
+            key: BUNDLE_KEY,
+            locale: NS,
+          }, props => h(BundleForm, { form, t: props.t || t })))), 'vision-bridge: bundle config form')
+        })
+      },
+    }
+  },
+})

@@ -1,0 +1,404 @@
+/**
+ * dsh-vision-bridge — 让纯文本模型「主动看见」图片。
+ *
+ * v4 架构（请求边界改写 + per-agent read_image 变体）：
+ *
+ *  1. **不改写会话事件**。用户消息里的 image 块原样落盘，GUI 仍渲染缩略图。
+ *  2. **GUI 上传不受限**。路由仍声明 `input: [text, image]`（否则
+ *     `session-controller` 的图片准入会以 `MODEL_DOES_NOT_SUPPORT_IMAGES`
+ *     拒绝上传）。桥接与否由插件配置决定，而不是路由声明。
+ *  3. **请求边界改写**：包装 `llm.prepareCall()`，对命中 `providers` 名单
+ *     （或声明为 text-only）的路由，在 `preparedCall.stream()` 交给 adapter
+ *     之前把每个 image 块换成一段占位文字（带完整 attachment id 与调用指引）。
+ *     纯文本后端永远收不到图像块；事件与 GUI 完全不受影响。
+ *  4. **per-agent `read_image` 变体**：目标路由的 agent 创建时（以及每次
+ *     pre-step 幂等补装），在 `agent.ctx` 注册同名工具。agent scope 的 own
+ *     注册优先于继承的全局工具，因此变体直接遮蔽内置 `read_image`（内置那条
+ *     「路由必须支持图像」的门控也因此不再适用）。变体读取附件字节 → 调用
+ *     外挂 OpenAI 兼容视觉模型 → 以文字描述作为工具结果（出现在思维链里）。
+ *  5. **系统提示**按 agent 注入简短约定，强化「占位符 → read_image」的用法。
+ *
+ * 生效范围：`config.providers` 非空时只对这些 provider 生效；为空时退化为
+ * 「路由声明明确不含 image」才桥接。多模态路由（如 deepseek-flash）不受影响。
+ *
+ * 开关语义：bundle 的 enabled 状态即总开关；`config.baseUrl` / `model` 为空时
+ * 插件 inert。
+ *
+ * @module @local/dsh-vision-bridge
+ */
+import { basename } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import Schema from '@deepseek-ai/schemastery'
+import { digestFromPath, replaceImagesWithPlaceholders, sniffMediaType } from './lib/pure.js'
+
+/** 未提供自定义提示词时使用的默认转述指令。 */
+const DEFAULT_PROMPT =
+  '你是图像描述助手。请用简体中文客观、完整地描述这张图片的关键内容；' +
+  '若图中包含文字，请逐字转写；若下方附有用户的问题，请优先描述与用户关心的部分。'
+
+/**
+ * 注入系统提示的读图约定。请求边界换出来的占位文字本身已带调用提示，
+ * 这段系统提示用于强化「看到占位符必须先读图」的行为。
+ */
+const PROMPT_GUIDE =
+  'Some user messages contain an image placeholder of the form ' +
+  '"[image omitted because this model cannot decode images directly ... attachment sha256:XXXXXXXX]". ' +
+  'That placeholder means the user attached an image you cannot see directly. ' +
+  'To view its content, call the read_image tool with file_path set to ' +
+  '"attachment:sha256:XXXXXXXX" (use the digest from the placeholder). The tool returns a ' +
+  'detailed textual description of the image. Call read_image for every such placeholder ' +
+  'before answering, because the image content is usually the core of the question.'
+
+/** 供模型阅读的工具描述。 */
+const TOOL_DESCRIPTION =
+  'Read an image and return a detailed textual description of its content. ' +
+  'Use file_path = "attachment:sha256:XXXXXXXX" for the image placeholder shown in a ' +
+  'message, or pass a path to a PNG/JPEG/WebP/GIF file. The result is text, not the image itself.'
+
+/** 插件配置。字段均可选；baseUrl 或 model 为空时插件不生效。 */
+export const Config = Schema.object({
+  // 每个字段都标记 `.volatile()`：DSH 设置页只投影 volatile 字段（见
+  // packages/settings/settings/src/schema.ts 的 volatileForm），否则该插件不会
+  // 出现在设置文档的 namespaces 里，前端表单永远停在「配置加载中」。
+  baseUrl: Schema.string()
+    .description('外挂视觉模型的 OpenAI 兼容 API 基址，例如 http://127.0.0.1:8080/v1')
+    .default('')
+    .volatile(),
+  model: Schema.string()
+    .description('视觉模型名，例如 qwen3-vl-4b')
+    .default('')
+    .volatile(),
+  apiKey: Schema.string()
+    .description('可选；本地 llama-server 通常留空')
+    .default('')
+    .volatile(),
+  prompt: Schema.string()
+    .description('可选；自定义转述指令，留空用内置默认')
+    .default('')
+    .volatile(),
+  maxTokens: Schema.natural()
+    .min(64)
+    .description('单张图片描述的最大 token 数')
+    .default(768)
+    .volatile(),
+  providers: Schema.array(Schema.string())
+    .description('需要桥接的 provider 名单；留空表示只桥接声明为 text-only 的路由')
+    .default([])
+    .volatile(),
+})
+
+/**
+ * 把 volatile 配置字段解包成普通值。运行时每个 volatile 字段是 `{ get, set }`
+ * 包装（schemastery/cosmokit），插件内部按普通对象读取更直接。
+ * @param config - Cordis 传入的插件配置。
+ */
+function plainConfig(config) {
+  const read = value => value !== null && typeof value === 'object' && typeof value.get === 'function'
+    ? value.get()
+    : value
+  return {
+    baseUrl: read(config.baseUrl) ?? '',
+    model: read(config.model) ?? '',
+    apiKey: read(config.apiKey) ?? '',
+    prompt: read(config.prompt) ?? '',
+    maxTokens: read(config.maxTokens) ?? 768,
+    providers: read(config.providers) ?? [],
+  }
+}
+
+/** 附件服务是唯一硬依赖；llm 用于请求边界改写与路由判定。 */
+export const inject = ['attachments']
+
+// ---------------------------------------------------------------------------
+// 路由判定
+// ---------------------------------------------------------------------------
+
+/** 请求边界改写与变体安装共用的路由判定缓存。 */
+const routeCache = new Map()
+
+/**
+ * 当前路由是否需要桥接。
+ * @param provider - provider id。
+ * @param model - model id。
+ * @param config - 插件配置。
+ * @param llm - llm 服务（可能缺失）。
+ * @param signal - 取消信号。
+ */
+async function isTargetSelection(provider, model, config, llm, signal) {
+  if (typeof provider !== 'string' || typeof model !== 'string') return false
+  if (config.providers.length > 0) return config.providers.includes(provider)
+  if (llm === undefined) return false
+  const key = `${provider}\u0000${model}`
+  if (routeCache.has(key)) return routeCache.get(key)
+  try {
+    const info = await llm.resolveModelInfo(provider, model, signal)
+    const modalities = info?.inputModalities
+    // 只有「明确声明了模态且不含 image」才算纯文本路由；未声明时保守不接管。
+    const textOnly = Array.isArray(modalities) && modalities.length > 0 && !modalities.includes('image')
+    routeCache.set(key, textOnly)
+    return textOnly
+  } catch {
+    return false
+  }
+}
+
+/** 当前 agent 所在路由是否需要桥接。 */
+async function isTargetAgent(agent, config, llm, signal) {
+  const selection = agent?.model?.current?.()
+  if (selection === undefined) return false
+  return isTargetSelection(selection.provider, selection.model, config, llm, signal)
+}
+
+// ---------------------------------------------------------------------------
+// 通用工具
+// ---------------------------------------------------------------------------
+
+/** 取出一个事件里可能携带图像块的消息内容；不适用时返回 undefined。 */
+function messageContentOf(event) {
+  if (event.type === 'user/message') return event.data?.content
+  if (event.type === 'tool/result') return event.data?.message?.content
+  return undefined
+}
+
+/** 在会话已落盘的事件里，按摘要前缀找到完整的图像附件引用。 */
+function findAttachmentRef(session, digest) {
+  if (session === undefined) return undefined
+  try {
+    for (const seq of session.surface.nodes) {
+      const event = session.eventAt(seq)
+      if (event === undefined) continue
+      const content = messageContentOf(event)
+      if (!Array.isArray(content)) continue
+      for (const block of content) {
+        if (block?.type !== 'image') continue
+        const attachmentId = String(block.attachment?.attachmentId ?? '')
+        if (attachmentId.startsWith(`sha256:${digest}`)) return block.attachment
+      }
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+// ---------------------------------------------------------------------------
+// 请求边界：image 块 → 占位文字
+// ---------------------------------------------------------------------------
+
+/**
+ * 把请求消息里的 image 块换成占位文字。
+ * @param options - `preparedCall.stream()` 收到的请求。
+ * @returns 改写后的请求（无图时原样返回）。
+ */
+function withTextPlaceholders(options) {
+  const { messages, changed } = replaceImagesWithPlaceholders(options?.messages)
+  if (!changed) return options
+  // 复制而不是就地修改：loop 构造的请求是 deep-frozen 的。
+  const wrapped = { ...options, messages }
+  // 保住「由 agent loop 构造」的身份标记（WeakSet），供下游监听器识别。
+  markAgentLoopRequest(wrapped)
+  return wrapped
+}
+
+// ---------------------------------------------------------------------------
+// 视觉模型调用
+// ---------------------------------------------------------------------------
+
+/**
+ * 调用外挂 OpenAI 兼容视觉模型，把图片字节转述成文字。
+ * @returns 转述文字；失败返回 null。
+ */
+async function describeBytes(config, data, mediaType, signal) {
+  try {
+    const base64 = Buffer.from(data).toString('base64')
+    const dataUrl = `data:${mediaType};base64,${base64}`
+    const instruction = config.prompt && config.prompt.trim() ? config.prompt.trim() : DEFAULT_PROMPT
+    const headers = { 'Content-Type': 'application/json' }
+    if (config.apiKey && config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`
+
+    const base = config.baseUrl.replace(/\/+$/, '')
+    const response = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal,
+      body: JSON.stringify({
+        model: config.model,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: instruction },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ],
+        }],
+        max_tokens: config.maxTokens,
+        stream: false,
+      }),
+    })
+    if (!response.ok) return null
+    const json = await response.json()
+    const text = json?.choices?.[0]?.message?.content
+    return typeof text === 'string' && text.trim() ? text.trim() : null
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------------------
+// read_image 变体
+// ---------------------------------------------------------------------------
+
+/**
+ * 构造 per-agent 的 `read_image` 变体定义：返回文字描述，不返回 image 块。
+ * @param ctx - 插件上下文（取 attachments 服务）。
+ * @param config - 插件配置。
+ */
+function createReadImageTool(ctx, config) {
+  return {
+    name: 'read_image',
+    description: TOOL_DESCRIPTION,
+    parameters: {
+      file_path: {
+        type: 'string',
+        required: true,
+        description: 'A path to an image file, or "attachment:sha256:<digest>" taken from an image placeholder.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string' },
+          description: { type: 'string' },
+        },
+        // 标准 JSON Schema：`required` 必须是数组，不能写成属性级 `required: true`
+        // （后者会被 assertSupportedJsonSchema 拒绝，工具注册因此失败）。
+        required: ['path', 'description'],
+      },
+      // 工具结果的模型可见形态：只有文字描述，不携带 image 块。
+      render: (_args, value) => [{ type: 'text', text: value.description }],
+    },
+    // 读附件/本地文件，与目标机器无关。
+    environment: 'independent',
+    async execute(args, exec) {
+      const filePath = typeof args?.file_path === 'string' ? args.file_path.trim() : ''
+      if (filePath.length === 0) throw new Error('file_path must be a non-empty string')
+      const attachments = ctx.get('attachments')
+      if (attachments === undefined) throw new Error('no attachment service is mounted')
+
+      // 1) 附件引用（占位符里的摘要 / 附件对象路径）。
+      const digest = digestFromPath(filePath)
+      if (digest !== undefined) {
+        const ref = findAttachmentRef(exec.agent?.session, digest)
+        if (ref === undefined) throw new Error(`no image attachment matches "${filePath}"`)
+        let stored
+        try {
+          stored = await attachments.readImage(ref, exec.signal)
+        } catch (error) {
+          throw new Error(`cannot read attachment "${filePath}": ${error instanceof Error ? error.message : String(error)}`)
+        }
+        const mediaType = stored.ref?.mediaType ?? ref.mediaType ?? 'image/png'
+        const description = await describeBytes(config, stored.data, mediaType, exec.signal)
+        if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
+        return { path: filePath, description }
+      }
+
+      // 2) 普通文件路径：读出字节、落成附件（内容寻址幂等），再转述。
+      let bytes
+      try {
+        bytes = await readFile(filePath, { signal: exec.signal })
+      } catch (error) {
+        throw new Error(`cannot read "${filePath}": ${error instanceof Error ? error.message : String(error)}`)
+      }
+      const mediaType = sniffMediaType(bytes)
+      if (mediaType === undefined) throw new Error(`"${filePath}" is not a supported PNG/JPEG/WebP/GIF image`)
+      await attachments.saveImage({ data: new Uint8Array(bytes), mediaType, name: basename(filePath) })
+      const description = await describeBytes(config, bytes, mediaType, exec.signal)
+      if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
+      return { path: filePath, description }
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 插件入口
+// ---------------------------------------------------------------------------
+
+/**
+ * 挂载视觉桥接：请求边界换占位文字，给目标路由的 agent 安装 read_image 变体。
+ * @param ctx - Cordis 上下文。
+ * @param config - 插件配置。
+ */
+export function apply(ctx, config) {
+  /** 配置不完整时插件 inert：什么都不注册，图像原样发往路由。 */
+  const settings = plainConfig(config)
+  const configured = () =>
+    Boolean(settings.baseUrl && settings.baseUrl.trim() && settings.model && settings.model.trim())
+  if (!configured()) return
+
+  const llm = ctx.get('llm')
+  const tool = createReadImageTool(ctx, settings)
+  /** 已经安装过变体的 agent；判定失败时不标记，便于模型切换后补装。 */
+  const installed = new WeakSet()
+
+  // --- 请求边界：包装 prepareCall，在 adapter 收到请求前替换 image 块 ---
+  if (llm !== undefined && typeof llm.prepareCall === 'function') {
+    const hadOwn = Object.hasOwn(llm, 'prepareCall')
+    const originalPrepare = llm.prepareCall
+    llm.prepareCall = async function prepareCallWithVisionBridge(callConfig, signal) {
+      const prepared = await originalPrepare.call(this, callConfig, signal)
+      if (prepared === undefined) return prepared
+      if (!(await isTargetSelection(callConfig.provider, callConfig.model, settings, this, signal))) return prepared
+      return {
+        ...prepared,
+        stream: options => prepared.stream(withTextPlaceholders(options)),
+      }
+    }
+    // 插件卸载时恢复原方法，避免留下失效包装。
+    ctx.effect(() => () => {
+      if (hadOwn) llm.prepareCall = originalPrepare
+      else delete llm.prepareCall
+    }, 'vision-bridge.prepareCall')
+  }
+
+  /**
+   * 幂等地为目标 agent 安装 read_image 变体与读图约定。
+   */
+  async function ensureInstalled(agent, signal) {
+    if (installed.has(agent)) return
+    try {
+      if (!(await isTargetAgent(agent, settings, llm, signal))) return
+      if (agent.ctx.get('tools') === undefined) return
+      try {
+        agent.ctx.tools.register(tool)
+      } catch {
+        // 同 scope 已有同名注册时静默跳过。
+      }
+      try {
+        agent.ctx.inject(['systemPrompt'], (scoped) => {
+          scoped.effect(
+            () => scoped.systemPrompt.section({
+              name: 'vision-bridge',
+              order: 900,
+              text: PROMPT_GUIDE,
+            }),
+            'vision-bridge.prompt-section',
+          )
+        })
+      } catch {
+        // 没有 systemPrompt 服务时仅保留工具变体。
+      }
+      installed.add(agent)
+    } catch {
+      // 任何意外都不影响会话继续运行。
+    }
+  }
+
+  // 新建/恢复会话时立即判定；模型选择在会话中途切换时由 pre-step 补装。
+  ctx.on('agent/created', ({ agent, signal }) => ensureInstalled(agent, signal))
+  ctx.on('agent/pre-step', async (payload, next) => {
+    await ensureInstalled(payload.agent, payload.signal)
+    return next()
+  })
+}
