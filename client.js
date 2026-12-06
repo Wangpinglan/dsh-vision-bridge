@@ -40,7 +40,10 @@ window.__ModuleLoader__.load({
       maxTokens: '最大生成 token',
       maxTokensHint: '单张图片描述的上限，默认 768',
       providers: '生效的 provider',
-      providersHint: '必填：逗号分隔的 provider 名，例如 strata。留空时只桥接「声明为纯文本」的路由；若模型声明了 image 但后端其实无视觉（如 llama.cpp 纯文本模型），必须在这里列出',
+      providersHint: '必填：勾选需要桥接的模型提供方。声明了 image 但后端其实无视觉的（如 llama.cpp 纯文本模型）必须勾上；一个都不勾时只桥接「声明为纯文本」的路由',
+      providersLoadFailed: '读取模型提供方列表失败，可手动输入 provider id',
+      providersNone: '没有可勾选的提供方，可手动输入 provider id',
+      providersManual: '手动输入 provider id（逗号分隔）',
       required: '必填',
       optional: '可选',
       requiredNote: '标记为必填的项为空时插件不会生效（inert）；apiKey/prompt/maxTokens 可选。',
@@ -71,7 +74,10 @@ window.__ModuleLoader__.load({
       maxTokens: 'Max tokens',
       maxTokensHint: 'Upper bound for one image description, default 768',
       providers: 'Bridged providers',
-      providersHint: 'Required: comma-separated provider ids, e.g. strata. Empty bridges only routes declared text-only; a route that declares image but has no vision encoder (e.g. a llama.cpp text model) must be listed here',
+      providersHint: 'Required: tick the providers to bridge. A route that declares image input but has no vision encoder (e.g. a llama.cpp text model) must be ticked here; ticking nothing bridges only routes declared text-only',
+      providersLoadFailed: 'Could not load the provider list; type provider ids manually',
+      providersNone: 'No providers to tick; type provider ids manually',
+      providersManual: 'Provider ids, comma separated',
       required: 'Required',
       optional: 'Optional',
       requiredNote: 'The plugin stays inert while a required field is empty; apiKey, prompt and maxTokens are optional.',
@@ -98,7 +104,7 @@ window.__ModuleLoader__.load({
         { key: 'apiKey', label: tr('apiKey', 'API key'), hint: tr('apiKeyHint', 'Usually empty for a local llama-server'), required: false },
         { key: 'prompt', label: tr('prompt', 'Description prompt'), hint: tr('promptHint', 'Leave empty to use the built-in prompt'), required: false, multiline: true },
         { key: 'maxTokens', label: tr('maxTokens', 'Max tokens'), hint: tr('maxTokensHint', 'Upper bound for one image description, default 768'), required: false },
-        { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Comma separated provider ids, spelled exactly as in your model settings (e.g. strata); empty means auto-detect by route modalities'), required: true, placeholder: 'strata' },
+        { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Tick the providers to bridge'), required: true, placeholder: 'strata' },
       ]
     }
 
@@ -142,6 +148,13 @@ window.__ModuleLoader__.load({
       return value === undefined || value === null ? '' : String(value)
     }
 
+    /** providers 字段的 JSON 值 → provider id 数组。 */
+    function providersArray(value) {
+      if (Array.isArray(value)) return value.filter(id => typeof id === 'string')
+      return String(value === undefined || value === null ? '' : value)
+        .split(',').map(s => s.trim()).filter(Boolean)
+    }
+
     /** 把草稿转换成一类 set 操作。 */
     function opsFor(draft, fields) {
       const ops = []
@@ -152,7 +165,7 @@ window.__ModuleLoader__.load({
           ops.push({
             op: 'set',
             path: ['providers'],
-            value: String(raw ?? '').split(',').map(s => s.trim()).filter(Boolean),
+            value: Array.isArray(raw) ? raw.slice() : providersArray(raw),
           })
         } else if (field.key === 'maxTokens') {
           const n = Number(raw)
@@ -164,19 +177,77 @@ window.__ModuleLoader__.load({
       return ops
     }
 
+    /** provider 多选：选项来自 Host 的模型目录（所有已添加的 provider）。 */
+    function ProviderChecks({ field, tr, groups, selected, onChange }) {
+      const badge = h('span', {
+        style: {
+          marginLeft: 6,
+          fontSize: 10.5,
+          padding: '1px 5px',
+          borderRadius: 4,
+          background: field.required ? 'rgba(198,40,40,.12)' : 'rgba(128,128,128,.12)',
+          color: field.required ? 'var(--dsh-danger, #c62828)' : 'inherit',
+          opacity: field.required ? 1 : 0.75,
+        },
+      }, field.required ? tr('required', 'Required') : tr('optional', 'Optional'))
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 } },
+        h('span', { style: { fontSize: 12, opacity: 0.85 } }, field.label, badge),
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '2px 0' } },
+          groups.map(group => h('label', {
+            key: group.id,
+            style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' },
+          },
+          h('input', {
+            type: 'checkbox',
+            checked: selected.includes(group.id),
+            onChange: event => {
+              const next = event.target.checked
+                ? [...selected, group.id]
+                : selected.filter(id => id !== group.id)
+              onChange(next)
+            },
+          }),
+          h('span', null, group.name !== undefined && group.name !== group.id
+            ? `${group.name} (${group.id})`
+            : group.id)))),
+        field.hint ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, field.hint) : null)
+    }
+
     /** 字段 + 保存/恢复默认/状态行，供两种表单入口共用。 */
-    function Fields({ t, value, writable, mutate, revision, fields }) {
+    function Fields({ t, value, writable, mutate, revision, fields, loadCatalog }) {
       const [draft, setDraft] = React.useState({})
       const [status, setStatus] = React.useState('idle')
       const [models, setModels] = React.useState(null)
       const [fetching, setFetching] = React.useState(false)
       const [fetchError, setFetchError] = React.useState(null)
+      const [providerGroups, setProviderGroups] = React.useState(null)
+      const [providerError, setProviderError] = React.useState(null)
       const tr = (key, fallback) => (typeof t === 'function' ? t(key) : fallback)
-      const read = key => (Object.hasOwn(draft, key) ? draft[key] : (key === 'providers' ? providersText(value[key]) : value[key]))
+      const read = key => (Object.hasOwn(draft, key) ? draft[key] : value[key])
       const text = key => {
         const v = read(key)
+        if (key === 'providers') return providersText(v)
         return v === undefined || v === null ? '' : String(v)
       }
+      React.useEffect(() => {
+        let cancelled = false
+        if (typeof loadCatalog !== 'function') return undefined
+        Promise.resolve()
+          .then(() => loadCatalog())
+          .then((catalog) => {
+            if (cancelled) return
+            const groups = catalog && Array.isArray(catalog.groups)
+              ? catalog.groups
+                .filter(group => group && typeof group.id === 'string')
+                .map(group => ({ id: group.id, name: typeof group.name === 'string' ? group.name : undefined }))
+              : []
+            setProviderGroups(groups)
+          })
+          .catch((error) => {
+            if (!cancelled) setProviderError(error instanceof Error ? error.message : String(error))
+          })
+        return () => { cancelled = true }
+      }, [loadCatalog])
       const save = async () => {
         if (!writable) return
         setStatus('saving')
@@ -252,25 +323,52 @@ window.__ModuleLoader__.load({
         onChange: event => setDraft(prev => ({ ...prev, model: event.target.value })),
         style: { ...selectStyle, marginTop: -6, marginBottom: 12 },
       }, models.map(id => h('option', { key: id, value: id }, id)))
+      const providerList = providersArray(read('providers'))
+      const useChecks = Array.isArray(providerGroups) && providerGroups.length > 0
+      const providerFallbackNote = providerError !== null
+        ? tr('providersLoadFailed', 'Could not load the provider list; type provider ids manually')
+        : (Array.isArray(providerGroups) ? tr('providersNone', 'No providers to tick; type provider ids manually') : null)
       return h('div', { style: { maxWidth: 520 } },
-        fields.map(field => field.key === 'model'
-          ? h(React.Fragment, { key: field.key },
-            h(TextField, {
-              field,
-              value: text(field.key),
-              tr,
-              onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
-            }),
-            modelExtra,
-            modelPicker)
-          : h(TextField, {
+        fields.map((field) => {
+          if (field.key === 'providers') {
+            if (useChecks) {
+              return h(ProviderChecks, {
+                key: field.key,
+                field,
+                tr,
+                groups: providerGroups,
+                selected: providerList,
+                onChange: next => setDraft(prev => ({ ...prev, providers: next })),
+              })
+            }
+            return h(React.Fragment, { key: field.key },
+              h(TextField, {
+                field: { ...field, hint: providerFallbackNote !== null ? providerFallbackNote : field.hint },
+                value: text(field.key),
+                tr,
+                onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
+              }))
+          }
+          if (field.key === 'model') {
+            return h(React.Fragment, { key: field.key },
+              h(TextField, {
+                field,
+                value: text(field.key),
+                tr,
+                onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
+              }),
+              modelExtra,
+              modelPicker)
+          }
+          return h(TextField, {
             key: field.key,
             field,
             value: text(field.key),
             multiline: field.multiline === true,
             tr,
             onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
-          })),
+          })
+        }),
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
           h('button', {
             type: 'button',
@@ -293,7 +391,7 @@ window.__ModuleLoader__.load({
     }
 
     /** bundle 详情页表单：数据来自 configForms 服务（ConfigForm 接口）。 */
-    function BundleForm({ form, t }) {
+    function BundleForm({ form, t, loadCatalog }) {
       const [snap, setSnap] = React.useState(() => form.getSnapshot())
       React.useEffect(() => form.subscribe(() => setSnap(form.getSnapshot())), [form])
       const tr = (key, fallback) => (typeof t === 'function' ? t(key) : fallback)
@@ -306,11 +404,12 @@ window.__ModuleLoader__.load({
         mutate: form.mutate.bind(form),
         revision: snap.revision,
         fields: fieldSpecs(tr),
+        loadCatalog,
       })
     }
 
     /** row 详情页表单：数据由 Owner 以 ConfigPageForm 传入。 */
-    function RowForm({ form, t }) {
+    function RowForm({ form, t, loadCatalog }) {
       const tr = (key, fallback) => (typeof t === 'function' ? t(key) : fallback)
       const state = form && form.state
       if (state === undefined) return h('p', { style: { opacity: 0.7 } }, tr('loading', 'Loading configuration…'))
@@ -322,6 +421,7 @@ window.__ModuleLoader__.load({
         mutate: (ops, revision) => form.mutate(ops, revision),
         revision: state.revision,
         fields: fieldSpecs(tr),
+        loadCatalog,
       })
     }
 
@@ -331,10 +431,18 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'remote', 'remote.models'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'vision-bridge: locale dictionaries')
         const t = ctx.locale.bind(NS)
+        /** 读取 Host 的模型目录：所有已添加的 provider 及其模型。 */
+        const loadCatalog = async () => {
+          const response = await ctx.remote.models.catalog()
+          if (!response || response.ok !== true) {
+            throw new Error(response && response.error ? String(response.error.message || response.error.code) : 'catalog failed')
+          }
+          return response.value
+        }
 
         // row 详情页：Owner 直接提供 ConfigPageForm。
         ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
@@ -343,7 +451,7 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, props => (props.view === 'summary'
           ? h(Summary, { value: (props.form && props.form.state && props.form.state.value) || {} })
-          : h(RowForm, { form: props.form, t: props.t || t }))))
+          : h(RowForm, { form: props.form, t: props.t || t, loadCatalog }))))
 
         // bundle 详情页：Owner 不传 form，必须经 configForms 服务接表单。
         ctx.inject(['configForms'], (scoped) => {
@@ -354,7 +462,7 @@ window.__ModuleLoader__.load({
             name: 'plugins.bundle.config',
             key: BUNDLE_KEY,
             locale: NS,
-          }, props => h(BundleForm, { form, t: props.t || t })))), 'vision-bridge: bundle config form')
+          }, props => h(BundleForm, { form, t: props.t || t, loadCatalog })))), 'vision-bridge: bundle config form')
         })
       },
     }
