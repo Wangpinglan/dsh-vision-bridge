@@ -98,7 +98,7 @@ window.__ModuleLoader__.load({
         { key: 'apiKey', label: tr('apiKey', 'API key'), hint: tr('apiKeyHint', 'Usually empty for a local llama-server'), required: false },
         { key: 'prompt', label: tr('prompt', 'Description prompt'), hint: tr('promptHint', 'Leave empty to use the built-in prompt'), required: false, multiline: true },
         { key: 'maxTokens', label: tr('maxTokens', 'Max tokens'), hint: tr('maxTokensHint', 'Upper bound for one image description, default 768'), required: false },
-        { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Comma separated, e.g. strata; empty means auto-detect by route modalities'), required: true },
+        { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Comma separated provider ids, spelled exactly as in your model settings (e.g. strata); empty means auto-detect by route modalities'), required: true, placeholder: 'strata' },
       ]
     }
 
@@ -116,9 +116,10 @@ window.__ModuleLoader__.load({
         width: '100%',
         boxSizing: 'border-box',
       }
+      const placeholder = field.placeholder === undefined ? undefined : field.placeholder
       const control = multiline
-        ? h('textarea', { value, rows: 3, style: { ...input, resize: 'vertical' }, onChange: e => onChange(e.target.value) })
-        : h('input', { value, style: input, onChange: e => onChange(e.target.value) })
+        ? h('textarea', { value, rows: 3, placeholder, style: { ...input, resize: 'vertical' }, onChange: e => onChange(e.target.value) })
+        : h('input', { value, placeholder, style: input, onChange: e => onChange(e.target.value) })
       // 必填/可选徽标：必填红底红字，可选灰底淡字。
       const badge = h('span', {
         style: {
