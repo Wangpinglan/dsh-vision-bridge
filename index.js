@@ -34,8 +34,10 @@ import { digestFromPath, replaceImagesWithPlaceholders, sniffMediaType } from '.
 
 /** 未提供自定义提示词时使用的默认转述指令。 */
 const DEFAULT_PROMPT =
-  '你是图像描述助手。请用简体中文客观、完整地描述这张图片的关键内容；' +
-  '若图中包含文字，请逐字转写；若下方附有用户的问题，请优先描述与用户关心的部分。'
+  '你是图像描述助手。一个看不到图的助手会拿你的描述来回答用户，请用简体中文描述这张图片。\n' +
+  '请覆盖：1) 画面主体、布局与各部分相对位置；2) 图中出现的所有文字，逐字转写并说明大致位置；' +
+  '3) 明显的视觉异常或问题（元素重叠、被截断、缺失、颜色/对齐异常、空白区域）；' +
+  '4) 若下方附有用户当前的问题或目标，优先回答用户关心的部分，并明确指出你看到的、与问题相关的证据。'
 
 /**
  * 注入系统提示的读图约定。请求边界换出来的占位文字本身已带调用提示，
@@ -161,6 +163,31 @@ function messageContentOf(event) {
   return undefined
 }
 
+/**
+ * 取会话里最后一条真实用户消息的文本，作为视觉模型的上下文。
+ * 只取 source.kind === 'user' 的消息，跳过运行时上下文/系统回显。
+ * @returns 用户问题文本（已截断），没有时返回空串。
+ */
+function latestUserQuestion(session) {
+  if (session === undefined) return ''
+  try {
+    const messages = session.deriveMessages()
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]
+      if (message?.role !== 'user' || message.source?.kind !== 'user') continue
+      const text = (message.content ?? [])
+        .filter(block => block?.type === 'text' && typeof block.text === 'string')
+        .map(block => block.text)
+        .join('\n')
+        .trim()
+      if (text.length > 0) return text.slice(0, 1500)
+    }
+  } catch {
+    // 取不到上下文时退化为纯描述指令。
+  }
+  return ''
+}
+
 /** 在会话已落盘的事件里，按摘要前缀找到完整的图像附件引用。 */
 function findAttachmentRef(session, digest) {
   if (session === undefined) return undefined
@@ -219,11 +246,15 @@ function apiBase(raw) {
  * 调用外挂 OpenAI 兼容视觉模型，把图片字节转述成文字。
  * @returns 转述文字；失败返回 null。
  */
-async function describeBytes(config, data, mediaType, signal) {
+async function describeBytes(config, data, mediaType, signal, contextText) {
   try {
     const base64 = Buffer.from(data).toString('base64')
     const dataUrl = `data:${mediaType};base64,${base64}`
     const instruction = config.prompt && config.prompt.trim() ? config.prompt.trim() : DEFAULT_PROMPT
+    // 把用户当前的问题一起发过去，视觉模型才知道该重点看什么。
+    const userText = contextText && contextText.trim()
+      ? `${instruction}\n\n用户当前的问题/目标：\n${contextText.trim()}`
+      : instruction
     const headers = { 'Content-Type': 'application/json' }
     if (config.apiKey && config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`
 
@@ -237,7 +268,7 @@ async function describeBytes(config, data, mediaType, signal) {
         messages: [{
           role: 'user',
           content: [
-            { type: 'text', text: instruction },
+            { type: 'text', text: userText },
             { type: 'image_url', image_url: { url: dataUrl } },
           ],
         }],
@@ -309,7 +340,7 @@ function createReadImageTool(ctx, config) {
           throw new Error(`cannot read attachment "${filePath}": ${error instanceof Error ? error.message : String(error)}`)
         }
         const mediaType = stored.ref?.mediaType ?? ref.mediaType ?? 'image/png'
-        const description = await describeBytes(config, stored.data, mediaType, exec.signal)
+        const description = await describeBytes(config, stored.data, mediaType, exec.signal, latestUserQuestion(exec.agent?.session))
         if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
         return { path: filePath, description }
       }
@@ -324,7 +355,7 @@ function createReadImageTool(ctx, config) {
       const mediaType = sniffMediaType(bytes)
       if (mediaType === undefined) throw new Error(`"${filePath}" is not a supported PNG/JPEG/WebP/GIF image`)
       await attachments.saveImage({ data: new Uint8Array(bytes), mediaType, name: basename(filePath) })
-      const description = await describeBytes(config, bytes, mediaType, exec.signal)
+      const description = await describeBytes(config, bytes, mediaType, exec.signal, latestUserQuestion(exec.agent?.session))
       if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
       return { path: filePath, description }
     },

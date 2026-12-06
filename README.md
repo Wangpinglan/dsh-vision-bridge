@@ -44,7 +44,7 @@ git+https://github.com/wangpinglan/dsh-vision-bridge.git
 | `baseUrl` | 视觉模型的 OpenAI 兼容基址，例如 `http://127.0.0.1:8080/v1` |
 | `model` | 视觉模型名，例如 `qwen3-vl-4b`；填好 `baseUrl` 后可点「从端点拉取模型」自动列出候选 |
 | `apiKey` | 可选；本地 llama-server 通常留空 |
-| `prompt` | 可选；自定义描述指令 |
+| `prompt` | 可选；自定义描述指令，会与用户当前的问题一起发给视觉模型。留空用内置默认（要求逐字转写文字、指出重叠/截断/缺失等视觉异常）。检查页面效果时可填：`你在检查页面渲染效果：请指出布局错位、元素重叠、文字截断或缺失，并说明各元素的大致位置。` |
 | `maxTokens` | 单张图描述的最大 token 数，默认 768 |
 | `providers` | 需要桥接的 provider 列表，例如 `strata` |
 
