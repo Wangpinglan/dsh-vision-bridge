@@ -372,14 +372,11 @@ export function apply(ctx, config) {
     }, 'vision-bridge.prepareCall')
   }
 
-  /**
-   * 幂等地为目标 agent 安装 read_image 变体与读图约定。
-   */
-  async function ensureInstalled(agent, signal) {
-    if (installed.has(agent)) return
+  /** 为目标 agent 安装 read_image 变体与读图约定（同步、幂等）。 */
+  function install(agent) {
+    if (installed.has(agent)) return true
     try {
-      if (!(await isTargetAgent(agent, settings, llm, signal))) return
-      if (agent.ctx.get('tools') === undefined) return
+      if (agent.ctx.get('tools') === undefined) return false
       try {
         agent.ctx.tools.register(tool)
       } catch {
@@ -400,15 +397,54 @@ export function apply(ctx, config) {
         // 没有 systemPrompt 服务时仅保留工具变体。
       }
       installed.add(agent)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 配置了 provider 名单时同步判定并安装：providers 判定是纯字符串比较，
+   * 所以 agent 创建阶段就能装好，首轮工具列表不会漏掉 read_image。
+   */
+  function installIfListed(agent) {
+    if (installed.has(agent)) return true
+    if (settings.providers.length === 0) return false
+    const selection = agent.model?.current?.()
+    if (selection === undefined || !settings.providers.includes(selection.provider)) return false
+    return install(agent)
+  }
+
+  /** 幂等地为目标 agent 安装变体；provider 名单为空时按路由声明的模态判定。 */
+  async function ensureInstalled(agent, signal) {
+    if (installed.has(agent)) return
+    if (installIfListed(agent)) return
+    if (settings.providers.length > 0) return
+    try {
+      if (!(await isTargetAgent(agent, settings, llm, signal))) return
+      install(agent)
     } catch {
       // 任何意外都不影响会话继续运行。
     }
   }
 
-  // 新建/恢复会话时立即判定；模型选择在会话中途切换时由 pre-step 补装。
-  ctx.on('agent/created', ({ agent, signal }) => ensureInstalled(agent, signal))
+  // 新建/恢复会话时立即判定（名单命中时同步装好）；模型选择在会话中途切换时由 pre-step 补装。
+  ctx.on('agent/created', ({ agent, signal }) => {
+    if (installIfListed(agent)) return undefined
+    return ensureInstalled(agent, signal)
+  })
   ctx.on('agent/pre-step', async (payload, next) => {
-    await ensureInstalled(payload.agent, payload.signal)
+    if (!installIfListed(payload.agent)) await ensureInstalled(payload.agent, payload.signal)
     return next()
   })
+
+  // 插件重载时，已存在的会话不会重新触发 agent/created：遍历补装一次。
+  try {
+    const agents = ctx.get('agents')
+    if (agents !== undefined && typeof agents.list === 'function') {
+      for (const agent of agents.list()) void ensureInstalled(agent)
+    }
+  } catch {
+    // agents 服务不可用时不补装，行为等同插件未启用。
+  }
 }
