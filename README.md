@@ -15,15 +15,27 @@
 
 要求 DSH `0.2.3-alpha.4` 附近版本（见 `engines.dsh`）。
 
-在 DSH 主界面打开 **插件 → 添加插件**，在输入框里填下面任意一种地址：
+在 DSH 主界面打开 **插件 → 添加插件**，在输入框里填下面任意一种：
 
-**GitHub 仓库地址（推荐）**
+**npm 包（推荐）**
+
+```
+@wangpinglan/dsh-vision-bridge
+```
+
+命令行等价写法：
+
+```bash
+dsh plugin --profile web add @wangpinglan/dsh-vision-bridge
+```
+
+**GitHub 仓库地址**
 
 ```
 https://github.com/Wangpinglan/dsh-vision-bridge
 ```
 
-也接受 `github:Wangpinglan/dsh-vision-bridge` 或 `git+https://github.com/Wangpinglan/dsh-vision-bridge.git`。
+也接受 `github:Wangpinglan/dsh-vision-bridge` 或 `git+https://github.com/Wangpinglan/dsh-vision-bridge.git`；想跟某个分支/提交时用这种方式。
 
 **本地目录**（开发 / 自用）
 
@@ -43,7 +55,7 @@ Agent 会调用 `plugin_manager` 的 `install_bundle` 完成安装（它会自�
 
 **包名**
 
-本插件尚未发布到 npm，`@wangpinglan/dsh-vision-bridge` 不能直接 `pnpm add`；请用上面的 Git 地址或本地目录安装。
+本插件尚未发布到 npm，`@wangpinlan/dsh-vision-bridge` 不能直接 `pnpm add`；请用上面的 Git 地址或本地目录安装。
 
 安装完成后，到 **插件 → 视觉桥接** 启用，并按下一节填写配置。
 

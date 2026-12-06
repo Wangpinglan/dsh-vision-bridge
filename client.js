@@ -10,10 +10,10 @@
  * 表单编辑的是 Host 侧 profile patch 层的插件行 config，字段对应 index.js 的
  * Config schema。写入走 Host 的 settings 通道（revision 栅栏），不另存一份配置。
  *
- * @module @wangpinglan/dsh-vision-bridge/client
+ * @module @wangpinlan/dsh-vision-bridge/client
  */
 window.__ModuleLoader__.load({
-  id: '@wangpinglan/dsh-vision-bridge',
+  id: '@wangpinlan/dsh-vision-bridge',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -21,9 +21,9 @@ window.__ModuleLoader__.load({
     /** settings namespace：profile patch 里本插件行的 entry id。 */
     const NAMESPACE = 'dsh-vision-bridge'
     /** row 级配置 slot key：`<package name>#<row id>`。 */
-    const ROW_KEY = '@wangpinglan/dsh-vision-bridge#dsh-vision-bridge'
+    const ROW_KEY = '@wangpinlan/dsh-vision-bridge#dsh-vision-bridge'
     /** bundle 级配置 slot key：bundle 的包名。 */
-    const BUNDLE_KEY = '@wangpinglan/dsh-vision-bridge'
+    const BUNDLE_KEY = '@wangpinlan/dsh-vision-bridge'
     /** 客户端 locale 命名空间。 */
     const NS = 'visionBridge'
 

@@ -10,7 +10,7 @@
   },
   "plugins": [
     {
-      "name": "@wangpinglan/dsh-vision-bridge",
+      "name": "@wangpinlan/dsh-vision-bridge",
       "title": {
         "en": "Vision bridge",
         "zh": "视觉桥接"
@@ -20,7 +20,7 @@
         "zh": "用户图片保留为缩略图；请求边界换成占位文字；read_image 由外部视觉模型返回文字描述。"
       },
       "icon": "https://raw.githubusercontent.com/Wangpinglan/dsh-vision-bridge/main/icon.svg",
-      "author": "wangpinglan",
+      "author": "wangpinlan",
       "homepage": "https://github.com/Wangpinglan/dsh-vision-bridge",
       "repository": {
         "url": "https://github.com/Wangpinglan/dsh-vision-bridge"
@@ -42,9 +42,7 @@
           "version": "0.1.0",
           "publishTimestamp": 1796587931,
           "source": {
-            "type": "git",
-            "url": "https://github.com/Wangpinglan/dsh-vision-bridge",
-            "commit": "8084f32069049333250c4f1e98a52088953ac9c8"
+            "type": "npm"
           },
           "engines": {
             "dsh": "^0.2.3-alpha.4"

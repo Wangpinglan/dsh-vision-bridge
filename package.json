@@ -1,9 +1,9 @@
 {
-  "name": "@wangpinglan/dsh-vision-bridge",
+  "name": "@wangpinlan/dsh-vision-bridge",
   "version": "0.1.0",
   "description": "Let a text-only DSH model read images on demand through a per-agent read_image variant backed by an external OpenAI-compatible vision model",
   "license": "MIT",
-  "author": "wangpinglan",
+  "author": "wangpinlan",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Wangpinglan/dsh-vision-bridge.git"
