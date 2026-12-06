@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildVisionInstruction,
   digestFromPath,
   placeholderText,
   replaceImagesWithPlaceholders,
@@ -90,4 +91,19 @@ test('replaceImagesWithPlaceholders rewrites every image across messages', () =>
   assert.equal(texts.length, 3)
   assert.ok(texts.some(text => text.includes('sha256:aaaaaaaa')))
   assert.ok(texts.some(text => text.includes('sha256:bbbbbbbb')))
+})
+
+test('buildVisionInstruction lets a model prompt win outright', () => {
+  const built = buildVisionInstruction('deployment default', 'read the text', 'user question', 'built-in')
+  assert.equal(built.instruction, 'read the text')
+  assert.equal(built.context, '')
+})
+
+test('buildVisionInstruction falls back to the deployment default and the user context', () => {
+  const built = buildVisionInstruction('deployment default', '', '  user question  ', 'built-in')
+  assert.equal(built.instruction, 'deployment default')
+  assert.equal(built.context, 'user question')
+  const bare = buildVisionInstruction('', undefined, undefined, 'built-in')
+  assert.equal(bare.instruction, 'built-in')
+  assert.equal(bare.context, '')
 })

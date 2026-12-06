@@ -30,14 +30,21 @@ import { basename } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
-import { digestFromPath, replaceImagesWithPlaceholders, sniffMediaType } from './lib/pure.js'
+import {
+  buildVisionInstruction,
+  digestFromPath,
+  replaceImagesWithPlaceholders,
+  sniffMediaType,
+} from './lib/pure.js'
 
-/** 未提供自定义提示词时使用的默认转述指令。 */
+/**
+ * 未提供任何提示词时使用的默认指令：中性描述型，不预设「检查」或任何具体场景。
+ * 调用方模型想指定关注点时，应通过 read_image 的 `prompt` 参数传入。
+ */
 const DEFAULT_PROMPT =
-  '你是图像描述助手。一个看不到图的助手会拿你的描述来回答用户，请用简体中文描述这张图片。\n' +
-  '请覆盖：1) 画面主体、布局与各部分相对位置；2) 图中出现的所有文字，逐字转写并说明大致位置；' +
-  '3) 明显的视觉异常或问题（元素重叠、被截断、缺失、颜色/对齐异常、空白区域）；' +
-  '4) 若下方附有用户当前的问题或目标，优先回答用户关心的部分，并明确指出你看到的、与问题相关的证据。'
+  '你是图像描述助手。一个看不到图的助手会拿你的描述来回答用户，请用简体中文客观、完整地描述这张图片。\n' +
+  '请覆盖：1) 画面主体、布局与各部分相对位置；2) 图中出现的所有文字，逐字转写并说明大致位置；\n' +
+  '3) 若下方附有用户当前的问题或目标，优先回答用户关心的部分。'
 
 /**
  * 注入系统提示的读图约定。请求边界换出来的占位文字本身已带调用提示，
@@ -50,13 +57,19 @@ const PROMPT_GUIDE =
   'To view its content, call the read_image tool with file_path set to ' +
   '"attachment:sha256:XXXXXXXX" (use the digest from the placeholder). The tool returns a ' +
   'detailed textual description of the image. Call read_image for every such placeholder ' +
-  'before answering, because the image content is usually the core of the question.'
+  'before answering, because the image content is usually the core of the question. ' +
+  'When the user has a specific goal (read the text, check the layout, find an element), ' +
+  'pass it as the read_image prompt parameter so the vision model knows what to report.'
 
 /** 供模型阅读的工具描述。 */
 const TOOL_DESCRIPTION =
   'Read an image and return a detailed textual description of its content. ' +
   'Use file_path = "attachment:sha256:XXXXXXXX" for the image placeholder shown in a ' +
-  'message, or pass a path to a PNG/JPEG/WebP/GIF file. The result is text, not the image itself.'
+  'message, or pass a path to a PNG/JPEG/WebP/GIF file. ' +
+  'Pass the optional prompt parameter to tell the vision model what to focus on ' +
+  '(for example "read all the text", "check the layout", "describe the subject"). ' +
+  'When omitted, the deployment default prompt and the current user question are used. ' +
+  'The result is text, not the image itself.'
 
 /** 插件配置。字段均可选；baseUrl 或 model 为空时插件不生效。 */
 export const Config = Schema.object({
@@ -246,14 +259,14 @@ function apiBase(raw) {
  * 调用外挂 OpenAI 兼容视觉模型，把图片字节转述成文字。
  * @returns 转述文字；失败返回 null。
  */
-async function describeBytes(config, data, mediaType, signal, contextText) {
+async function describeBytes(config, data, mediaType, signal, modelPrompt, contextText) {
   try {
     const base64 = Buffer.from(data).toString('base64')
     const dataUrl = `data:${mediaType};base64,${base64}`
-    const instruction = config.prompt && config.prompt.trim() ? config.prompt.trim() : DEFAULT_PROMPT
-    // 把用户当前的问题一起发过去，视觉模型才知道该重点看什么。
-    const userText = contextText && contextText.trim()
-      ? `${instruction}\n\n用户当前的问题/目标：\n${contextText.trim()}`
+    // 模型自带 prompt 时完全按它的来；否则用部署默认并附上用户当前的问题。
+    const { instruction, context } = buildVisionInstruction(config.prompt, modelPrompt, contextText, DEFAULT_PROMPT)
+    const userText = context.length > 0
+      ? `${instruction}\n\n用户当前的问题/目标：\n${context}`
       : instruction
     const headers = { 'Content-Type': 'application/json' }
     if (config.apiKey && config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`
@@ -304,6 +317,11 @@ function createReadImageTool(ctx, config) {
         required: true,
         description: 'A path to an image file, or "attachment:sha256:<digest>" taken from an image placeholder.',
       },
+      prompt: {
+        type: 'string',
+        description: 'Optional instruction for the vision model, e.g. "read all the text", "check the layout", '
+          + '"describe the subject". Omit to use the deployment default prompt and the current user question.',
+      },
     },
     output: {
       schema: {
@@ -325,6 +343,7 @@ function createReadImageTool(ctx, config) {
     async execute(args, exec) {
       const filePath = typeof args?.file_path === 'string' ? args.file_path.trim() : ''
       if (filePath.length === 0) throw new Error('file_path must be a non-empty string')
+      const modelPrompt = typeof args?.prompt === 'string' ? args.prompt : ''
       const attachments = ctx.get('attachments')
       if (attachments === undefined) throw new Error('no attachment service is mounted')
 
@@ -340,7 +359,7 @@ function createReadImageTool(ctx, config) {
           throw new Error(`cannot read attachment "${filePath}": ${error instanceof Error ? error.message : String(error)}`)
         }
         const mediaType = stored.ref?.mediaType ?? ref.mediaType ?? 'image/png'
-        const description = await describeBytes(config, stored.data, mediaType, exec.signal, latestUserQuestion(exec.agent?.session))
+        const description = await describeBytes(config, stored.data, mediaType, exec.signal, modelPrompt, latestUserQuestion(exec.agent?.session))
         if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
         return { path: filePath, description }
       }
@@ -355,7 +374,7 @@ function createReadImageTool(ctx, config) {
       const mediaType = sniffMediaType(bytes)
       if (mediaType === undefined) throw new Error(`"${filePath}" is not a supported PNG/JPEG/WebP/GIF image`)
       await attachments.saveImage({ data: new Uint8Array(bytes), mediaType, name: basename(filePath) })
-      const description = await describeBytes(config, bytes, mediaType, exec.signal, latestUserQuestion(exec.agent?.session))
+      const description = await describeBytes(config, bytes, mediaType, exec.signal, modelPrompt, latestUserQuestion(exec.agent?.session))
       if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
       return { path: filePath, description }
     },
