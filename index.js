@@ -28,10 +28,12 @@
  */
 import { basename } from 'node:path'
 import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
 import {
   buildVisionInstruction,
+  createLruCache,
   digestFromPath,
   replaceImagesWithPlaceholders,
   sniffMediaType,
@@ -97,6 +99,11 @@ export const Config = Schema.object({
     .description('单张图片描述的最大 token 数')
     .default(768)
     .volatile(),
+  timeoutMs: Schema.natural()
+    .min(1000)
+    .description('单次视觉请求的超时（毫秒）；超时返回错误，而不是一直等待')
+    .default(30000)
+    .volatile(),
   providers: Schema.array(Schema.string())
     .description('需要桥接的 provider 名单；留空表示只桥接声明为 text-only 的路由')
     .default([])
@@ -118,6 +125,7 @@ function plainConfig(config) {
     apiKey: read(config.apiKey) ?? '',
     prompt: read(config.prompt) ?? '',
     maxTokens: read(config.maxTokens) ?? 768,
+    timeoutMs: read(config.timeoutMs) ?? 30000,
     providers: read(config.providers) ?? [],
   }
 }
@@ -257,6 +265,7 @@ function apiBase(raw) {
 
 /**
  * 调用外挂 OpenAI 兼容视觉模型，把图片字节转述成文字。
+ * 请求同时受调用方取消信号与 `timeoutMs` 约束。
  * @returns 转述文字；失败返回 null。
  */
 async function describeBytes(config, data, mediaType, signal, modelPrompt, contextText) {
@@ -272,10 +281,13 @@ async function describeBytes(config, data, mediaType, signal, modelPrompt, conte
     if (config.apiKey && config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`
 
     const base = apiBase(config.baseUrl)
+    // 超时与调用方取消取交集：本地视觉服务挂起时不要让工具永久等待。
+    const timeout = AbortSignal.timeout(Math.max(1000, config.timeoutMs ?? 30000))
+    const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     const response = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers,
-      signal,
+      signal: requestSignal,
       body: JSON.stringify({
         model: config.model,
         messages: [{
@@ -302,12 +314,18 @@ async function describeBytes(config, data, mediaType, signal, modelPrompt, conte
 // read_image 变体
 // ---------------------------------------------------------------------------
 
+/** 描述缓存的键：内容摘要 + 可能影响描述文本的配置。 */
+function visionCacheKey(digest, modelPrompt, config) {
+  return `${digest}\u0000${modelPrompt}\u0000${config.prompt}\u0000${config.model}\u0000${config.baseUrl}`
+}
+
 /**
  * 构造 per-agent 的 `read_image` 变体定义：返回文字描述，不返回 image 块。
  * @param ctx - 插件上下文（取 attachments 服务）。
  * @param config - 插件配置。
+ * @param descriptionCache - 同一图片 + 同一指令的转述缓存。
  */
-function createReadImageTool(ctx, config) {
+function createReadImageTool(ctx, config, descriptionCache) {
   return {
     name: 'read_image',
     description: TOOL_DESCRIPTION,
@@ -352,6 +370,9 @@ function createReadImageTool(ctx, config) {
       if (digest !== undefined) {
         const ref = findAttachmentRef(exec.agent?.session, digest)
         if (ref === undefined) throw new Error(`no image attachment matches "${filePath}"`)
+        const cacheKey = visionCacheKey(digest, modelPrompt, config)
+        const cached = descriptionCache.get(cacheKey)
+        if (cached !== undefined) return { path: filePath, description: cached }
         let stored
         try {
           stored = await attachments.readImage(ref, exec.signal)
@@ -361,6 +382,7 @@ function createReadImageTool(ctx, config) {
         const mediaType = stored.ref?.mediaType ?? ref.mediaType ?? 'image/png'
         const description = await describeBytes(config, stored.data, mediaType, exec.signal, modelPrompt, latestUserQuestion(exec.agent?.session))
         if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
+        descriptionCache.set(cacheKey, description)
         return { path: filePath, description }
       }
 
@@ -373,9 +395,14 @@ function createReadImageTool(ctx, config) {
       }
       const mediaType = sniffMediaType(bytes)
       if (mediaType === undefined) throw new Error(`"${filePath}" is not a supported PNG/JPEG/WebP/GIF image`)
+      const fileDigest = createHash('sha256').update(bytes).digest('hex')
+      const cacheKey = visionCacheKey(fileDigest, modelPrompt, config)
+      const cached = descriptionCache.get(cacheKey)
+      if (cached !== undefined) return { path: filePath, description: cached }
       await attachments.saveImage({ data: new Uint8Array(bytes), mediaType, name: basename(filePath) })
       const description = await describeBytes(config, bytes, mediaType, exec.signal, modelPrompt, latestUserQuestion(exec.agent?.session))
       if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
+      descriptionCache.set(cacheKey, description)
       return { path: filePath, description }
     },
   }
@@ -398,7 +425,7 @@ export function apply(ctx, config) {
   if (!configured()) return
 
   const llm = ctx.get('llm')
-  const tool = createReadImageTool(ctx, settings)
+  const tool = createReadImageTool(ctx, settings, createLruCache(200))
   /** 已经安装过变体的 agent；判定失败时不标记，便于模型切换后补装。 */
   const installed = new WeakSet()
 

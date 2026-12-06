@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildVisionInstruction,
+  createLruCache,
   digestFromPath,
   placeholderText,
   replaceImagesWithPlaceholders,
@@ -106,4 +107,22 @@ test('buildVisionInstruction falls back to the deployment default and the user c
   const bare = buildVisionInstruction('', undefined, undefined, 'built-in')
   assert.equal(bare.instruction, 'built-in')
   assert.equal(bare.context, '')
+})
+
+test('createLruCache keeps the most recent entries and evicts the oldest', () => {
+  const cache = createLruCache(2)
+  cache.set('a', '1')
+  cache.set('b', '2')
+  assert.equal(cache.get('a'), '1')
+  cache.set('c', '3')
+  assert.equal(cache.get('b'), undefined)
+  assert.equal(cache.get('a'), '1')
+  assert.equal(cache.get('c'), '3')
+  assert.equal(cache.size(), 2)
+})
+
+test('createLruCache returns undefined for a missing key', () => {
+  const cache = createLruCache(1)
+  assert.equal(cache.get('missing'), undefined)
+  assert.equal(cache.size(), 0)
 })
