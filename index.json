@@ -40,16 +40,15 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1796584065,
+          "publishTimestamp": 1796587931,
           "source": {
             "type": "git",
             "url": "https://github.com/Wangpinglan/dsh-vision-bridge",
-            "commit": "f106b5236b9af3ef4a3a7bc43a9e81ddc36d5a4f"
+            "commit": "24c86621377b81e234d626f0b29700da40849346"
           },
           "engines": {
             "dsh": "^0.2.3-alpha.4"
-          },
-          "commit": "4b4a7babf554193146671ced605fbb047f787cad"
+          }
         }
       ]
     }
