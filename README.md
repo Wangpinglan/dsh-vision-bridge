@@ -20,13 +20,13 @@
 **npm 包（推荐）**
 
 ```
-@wangpinglan/dsh-vision-bridge
+@wangpinlan/dsh-vision-bridge
 ```
 
 命令行等价写法：
 
 ```bash
-dsh plugin --profile web add @wangpinglan/dsh-vision-bridge
+dsh plugin --profile web add @wangpinlan/dsh-vision-bridge
 ```
 
 **GitHub 仓库地址**
