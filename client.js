@@ -41,6 +41,11 @@ window.__ModuleLoader__.load({
       maxTokensHint: '单张图片描述的上限，默认 768',
       providers: '生效的 provider',
       providersHint: '逗号分隔，例如 strata；留空表示按路由模态自动判定',
+      fetchModels: '从端点拉取模型',
+      fetching: '拉取中…',
+      needBaseUrl: '先填写视觉服务地址',
+      noModels: '端点没有返回模型列表',
+      fetchFailed: '拉取失败',
       save: '保存',
       saving: '保存中…',
       reset: '恢复默认',
@@ -64,6 +69,11 @@ window.__ModuleLoader__.load({
       maxTokensHint: 'Upper bound for one image description, default 768',
       providers: 'Bridged providers',
       providersHint: 'Comma separated, e.g. strata; empty means auto-detect by route modalities',
+      fetchModels: 'Fetch models from endpoint',
+      fetching: 'Fetching…',
+      needBaseUrl: 'Fill the endpoint first',
+      noModels: 'The endpoint returned no model list',
+      fetchFailed: 'Fetch failed',
       save: 'Save',
       saving: 'Saving…',
       reset: 'Reset to default',
@@ -139,6 +149,9 @@ window.__ModuleLoader__.load({
     function Fields({ t, value, writable, mutate, revision, fields }) {
       const [draft, setDraft] = React.useState({})
       const [status, setStatus] = React.useState('idle')
+      const [models, setModels] = React.useState(null)
+      const [fetching, setFetching] = React.useState(false)
+      const [fetchError, setFetchError] = React.useState(null)
       const tr = (key, fallback) => (typeof t === 'function' ? t(key) : fallback)
       const read = key => (Object.hasOwn(draft, key) ? draft[key] : (key === 'providers' ? providersText(value[key]) : value[key]))
       const text = key => {
@@ -168,14 +181,73 @@ window.__ModuleLoader__.load({
           setStatus('failed')
         }
       }
+      /** 从 baseUrl 的 `/v1/models` 拉取候选模型名，列表只有一个时直接填入。 */
+      const fetchModels = async () => {
+        const base = String(read('baseUrl') ?? '').trim()
+        if (base.length === 0) { setFetchError(tr('needBaseUrl', 'Fill the endpoint first')); return }
+        setFetching(true)
+        setFetchError(null)
+        try {
+          const response = await fetch(base.replace(/\/+$/, '') + '/models', { headers: { Accept: 'application/json' } })
+          if (!response.ok) throw new Error('HTTP ' + response.status)
+          const json = await response.json()
+          const list = Array.isArray(json && json.data) ? json.data
+            : Array.isArray(json && json.models) ? json.models : []
+          const ids = [...new Set(list
+            .map(item => (item && (item.id || item.model || item.name)) || '')
+            .filter(name => typeof name === 'string' && name.length > 0))]
+          if (ids.length === 0) { setFetchError(tr('noModels', 'The endpoint returned no model list')); return }
+          setModels(ids)
+          if (ids.length === 1) setDraft(prev => ({ ...prev, model: ids[0] }))
+        } catch (error) {
+          setFetchError(String(error && error.message ? error.message : error))
+        } finally {
+          setFetching(false)
+        }
+      }
+      const selectStyle = {
+        padding: '6px 8px',
+        borderRadius: 6,
+        border: '1px solid var(--dsh-border, rgba(128,128,128,.35))',
+        background: 'var(--dsh-input-bg, transparent)',
+        color: 'inherit',
+        fontSize: 13,
+        fontFamily: 'inherit',
+        width: '100%',
+        boxSizing: 'border-box',
+      }
+      /** model 字段下方追加「拉取/候选」控件，其余字段保持原样。 */
+      const modelExtra = h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: -6, marginBottom: 12 } },
+        h('button', {
+          type: 'button',
+          disabled: fetching,
+          onClick: fetchModels,
+          style: { padding: '6px 12px', borderRadius: 6, cursor: fetching ? 'wait' : 'pointer', fontSize: 12 },
+        }, fetching ? tr('fetching', 'Fetching…') : tr('fetchModels', 'Fetch models from endpoint')),
+        fetchError === null ? null : h('span', { style: { fontSize: 12, color: 'var(--dsh-danger, #c62828)' } }, `${tr('fetchFailed', 'Fetch failed')}: ${fetchError}`),
+      )
+      const modelPicker = models === null || models.length <= 1 ? null : h('select', {
+        value: text('model'),
+        onChange: event => setDraft(prev => ({ ...prev, model: event.target.value })),
+        style: { ...selectStyle, marginTop: -6, marginBottom: 12 },
+      }, models.map(id => h('option', { key: id, value: id }, id)))
       return h('div', { style: { maxWidth: 520 } },
-        fields.map(field => h(TextField, {
-          key: field.key,
-          field,
-          value: text(field.key),
-          multiline: field.multiline === true,
-          onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
-        })),
+        fields.map(field => field.key === 'model'
+          ? h(React.Fragment, { key: field.key },
+            h(TextField, {
+              field,
+              value: text(field.key),
+              onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
+            }),
+            modelExtra,
+            modelPicker)
+          : h(TextField, {
+            key: field.key,
+            field,
+            value: text(field.key),
+            multiline: field.multiline === true,
+            onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
+          })),
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
           h('button', {
             type: 'button',

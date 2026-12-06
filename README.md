@@ -42,7 +42,7 @@ git+https://github.com/wangpinglan/dsh-vision-bridge.git
 | 键 | 说明 |
 | --- | --- |
 | `baseUrl` | 视觉模型的 OpenAI 兼容基址，例如 `http://127.0.0.1:8080/v1` |
-| `model` | 视觉模型名，例如 `qwen3-vl-4b` |
+| `model` | 视觉模型名，例如 `qwen3-vl-4b`；填好 `baseUrl` 后可点「从端点拉取模型」自动列出候选 |
 | `apiKey` | 可选；本地 llama-server 通常留空 |
 | `prompt` | 可选；自定义描述指令 |
 | `maxTokens` | 单张图描述的最大 token 数，默认 768 |
