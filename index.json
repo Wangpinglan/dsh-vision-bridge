@@ -19,11 +19,11 @@
         "en": "Keep user images as thumbnails, replace them with placeholders at the request boundary, and answer read_image with a text description from an external vision model.",
         "zh": "用户图片保留为缩略图；请求边界换成占位文字；read_image 由外部视觉模型返回文字描述。"
       },
-      "icon": "https://raw.githubusercontent.com/wangpinglan/dsh-vision-bridge/main/icon.svg",
+      "icon": "https://raw.githubusercontent.com/Wangpinglan/dsh-vision-bridge/main/icon.svg",
       "author": "wangpinglan",
-      "homepage": "https://github.com/wangpinglan/dsh-vision-bridge",
+      "homepage": "https://github.com/Wangpinglan/dsh-vision-bridge",
       "repository": {
-        "url": "https://github.com/wangpinglan/dsh-vision-bridge"
+        "url": "https://github.com/Wangpinglan/dsh-vision-bridge"
       },
       "metadata": {
         "keywords": [
@@ -43,7 +43,7 @@
           "publishTimestamp": 1796584065,
           "source": {
             "type": "git",
-            "url": "https://github.com/wangpinglan/dsh-vision-bridge",
+            "url": "https://github.com/Wangpinglan/dsh-vision-bridge",
             "commit": "f106b5236b9af3ef4a3a7bc43a9e81ddc36d5a4f"
           },
           "engines": {

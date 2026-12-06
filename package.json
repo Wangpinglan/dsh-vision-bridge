@@ -6,11 +6,11 @@
   "author": "wangpinglan",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wangpinglan/dsh-vision-bridge.git"
+    "url": "git+https://github.com/Wangpinglan/dsh-vision-bridge.git"
   },
-  "homepage": "https://github.com/wangpinglan/dsh-vision-bridge",
+  "homepage": "https://github.com/Wangpinglan/dsh-vision-bridge",
   "bugs": {
-    "url": "https://github.com/wangpinglan/dsh-vision-bridge/issues"
+    "url": "https://github.com/Wangpinglan/dsh-vision-bridge/issues"
   },
   "keywords": [
     "dsh",

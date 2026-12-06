@@ -22,7 +22,7 @@
 **方式二：Git**
 
 ```
-install_bundle target: "git+https://github.com/wangpinglan/dsh-vision-bridge.git"
+install_bundle target: "git+https://github.com/Wangpinglan/dsh-vision-bridge.git"
 ```
 
 **方式三：插件市场**
@@ -30,7 +30,7 @@ install_bundle target: "git+https://github.com/wangpinglan/dsh-vision-bridge.git
 本仓库根目录的 `index.json` 是一份 format 1 的 DSH 插件市场索引。在 **插件市场 → 添加索引** 里填：
 
 ```
-git+https://github.com/wangpinglan/dsh-vision-bridge.git
+git+https://github.com/Wangpinglan/dsh-vision-bridge.git
 ```
 
 安装后到 **插件 → 视觉桥接** 填配置。
