@@ -15,25 +15,31 @@
 
 要求 DSH `0.2.3-alpha.4` 附近版本（见 `engines.dsh`）。
 
-**方式一：本地目录**（开发/自用）
+在 DSH 的 **插件 → 添加插件** 对话框里，输入下面任意一种：
 
-在 DSH 的 **插件 → 添加插件** 选这个目录，或用 `plugin_manager` 的 `install_bundle`，target 填目录的绝对路径。
-
-**方式二：Git**
+**GitHub 仓库地址（推荐）**
 
 ```
-install_bundle target: "git+https://github.com/Wangpinglan/dsh-vision-bridge.git"
+https://github.com/Wangpinglan/dsh-vision-bridge
 ```
 
-**方式三：插件市场**
+也接受 `github:Wangpinglan/dsh-vision-bridge` 或 `git+https://github.com/Wangpinglan/dsh-vision-bridge.git`。
 
-本仓库根目录的 `index.json` 是一份 format 1 的 DSH 插件市场索引。在 **插件市场 → 添加索引** 里填：
+**本地目录**（开发 / 自用）
 
 ```
-git+https://github.com/Wangpinglan/dsh-vision-bridge.git
+/absolute/path/to/dsh-vision-bridge
 ```
 
-安装后到 **插件 → 视觉桥接** 填配置。
+必须是绝对路径，也可以加 `file:` 前缀。相对路径会被拒绝。
+
+**包名**
+
+本插件尚未发布到 npm，`@wangpinglan/dsh-vision-bridge` 不能直接 `pnpm add`；请用上面的 Git 地址或本地目录安装。
+
+安装完成后，到 **插件 → 视觉桥接** 启用，并按下一节填写配置。
+
+> 对话框下方可以切换安装源（例如「中国大陆镜像源」）。如果拉取超时，先换一个源再试。
 
 ## 配置
 
