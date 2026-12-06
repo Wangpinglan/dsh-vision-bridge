@@ -348,13 +348,31 @@ function createReadImageTool(ctx, config, descriptionCache) {
         properties: {
           path: { type: 'string' },
           description: { type: 'string' },
+          image: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              attachmentId: { type: 'string' },
+              mediaType: { type: 'string' },
+              bytes: { type: 'number' },
+              width: { type: 'number' },
+              height: { type: 'number' },
+            },
+            required: ['attachmentId', 'mediaType', 'bytes', 'width', 'height'],
+          },
         },
         // 标准 JSON Schema：`required` 必须是数组，不能写成属性级 `required: true`
         // （后者会被 assertSupportedJsonSchema 拒绝，工具注册因此失败）。
-        required: ['path', 'description'],
+        required: ['path', 'description', 'image'],
       },
-      // 工具结果的模型可见形态：只有文字描述，不携带 image 块。
-      render: (_args, value) => [{ type: 'text', text: value.description }],
+      // 工具结果同时给出描述文字和图像块：
+      //  - GUI 的 read_image 卡片从 content 的 image 块渲染缩略图，点开能看原图；
+      //  - 模型请求侧由 withTextPlaceholders() 把 image 块换成占位文字，
+      //    纯文本后端依然收不到图像。
+      render: (_args, value) => [
+        { type: 'text', text: value.description },
+        { type: 'image', attachment: value.image },
+      ],
     },
     // 读附件/本地文件，与目标机器无关。
     environment: 'independent',
@@ -372,7 +390,7 @@ function createReadImageTool(ctx, config, descriptionCache) {
         if (ref === undefined) throw new Error(`no image attachment matches "${filePath}"`)
         const cacheKey = visionCacheKey(digest, modelPrompt, config)
         const cached = descriptionCache.get(cacheKey)
-        if (cached !== undefined) return { path: filePath, description: cached }
+        if (cached !== undefined) return { path: filePath, description: cached, image: ref }
         let stored
         try {
           stored = await attachments.readImage(ref, exec.signal)
@@ -383,7 +401,7 @@ function createReadImageTool(ctx, config, descriptionCache) {
         const description = await describeBytes(config, stored.data, mediaType, exec.signal, modelPrompt, latestUserQuestion(exec.agent?.session))
         if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
         descriptionCache.set(cacheKey, description)
-        return { path: filePath, description }
+        return { path: filePath, description, image: ref }
       }
 
       // 2) 普通文件路径：读出字节、落成附件（内容寻址幂等），再转述。
@@ -397,13 +415,13 @@ function createReadImageTool(ctx, config, descriptionCache) {
       if (mediaType === undefined) throw new Error(`"${filePath}" is not a supported PNG/JPEG/WebP/GIF image`)
       const fileDigest = createHash('sha256').update(bytes).digest('hex')
       const cacheKey = visionCacheKey(fileDigest, modelPrompt, config)
+      const fileRef = await attachments.saveImage({ data: new Uint8Array(bytes), mediaType, name: basename(filePath) })
       const cached = descriptionCache.get(cacheKey)
-      if (cached !== undefined) return { path: filePath, description: cached }
-      await attachments.saveImage({ data: new Uint8Array(bytes), mediaType, name: basename(filePath) })
+      if (cached !== undefined) return { path: filePath, description: cached, image: fileRef }
       const description = await describeBytes(config, bytes, mediaType, exec.signal, modelPrompt, latestUserQuestion(exec.agent?.session))
       if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
       descriptionCache.set(cacheKey, description)
-      return { path: filePath, description }
+      return { path: filePath, description, image: fileRef }
     },
   }
 }
