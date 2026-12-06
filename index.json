@@ -44,7 +44,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/Wangpinglan/dsh-vision-bridge",
-            "commit": "7a779eec3cd0c1f7af7c7055119fd2f80279499c"
+            "commit": "7912175df95597b55c467aa7c5d8da8c65790820"
           },
           "engines": {
             "dsh": "^0.2.3-alpha.4"
