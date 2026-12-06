@@ -15,7 +15,7 @@
 
 要求 DSH `0.2.3-alpha.4` 附近版本（见 `engines.dsh`）。
 
-安装方式任选一种：
+在 DSH 主界面打开 **插件 → 添加插件**，在输入框里填下面任意一种地址：
 
 **GitHub 仓库地址（推荐）**
 
@@ -33,9 +33,7 @@ https://github.com/Wangpinglan/dsh-vision-bridge
 
 必须是绝对路径，也可以加 `file:` 前缀。相对路径会被拒绝。
 
-**交给 Agent 装**
-
-把仓库地址直接发给 DSH 里的 Agent，说一句「装这个插件」：
+也可以把仓库地址直接发给 DSH 里的 Agent，说一句「装这个插件」：
 
 ```
 https://github.com/Wangpinglan/dsh-vision-bridge
