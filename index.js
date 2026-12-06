@@ -97,7 +97,7 @@ export const Config = Schema.object({
   maxTokens: Schema.natural()
     .min(64)
     .description('单张图片描述的最大 token 数')
-    .default(768)
+    .default(384)
     .volatile(),
   timeoutMs: Schema.natural()
     .min(1000)

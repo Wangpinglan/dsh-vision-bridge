@@ -46,7 +46,7 @@
 | `model` | 视觉模型名，例如 `qwen3-vl-4b` |
 | `apiKey` | 可选；本地 llama-server 通常留空 |
 | `prompt` | 可选；自定义转述指令，留空用内置默认 |
-| `maxTokens` | 单张图片描述的最大 token 数，默认 768 |
+| `maxTokens` | 单张图片描述的最大 token 数，默认 384 |
 | `providers` | 只对这些 provider 生效；留空表示按路由声明的输入模态自动判定 |
 
 安装后可在 Web 的 **Plugins 页 → 视觉桥接** 的插件行点「配置」直接编辑以上字段；
