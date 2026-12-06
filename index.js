@@ -206,6 +206,16 @@ function withTextPlaceholders(options) {
 // ---------------------------------------------------------------------------
 
 /**
+ * 规范化 OpenAI 兼容基址：用户常填 `http://host:8080`，而接口在 `/v1` 下。
+ * 已含 `/v1`（或其它 `/vN`）的地址原样使用。
+ */
+function apiBase(raw) {
+  const trimmed = String(raw ?? '').trim().replace(/\/+$/, '')
+  if (trimmed === '') return trimmed
+  return /\/v\d+(?:$|\/)/iu.test(trimmed) ? trimmed : `${trimmed}/v1`
+}
+
+/**
  * 调用外挂 OpenAI 兼容视觉模型，把图片字节转述成文字。
  * @returns 转述文字；失败返回 null。
  */
@@ -217,7 +227,7 @@ async function describeBytes(config, data, mediaType, signal) {
     const headers = { 'Content-Type': 'application/json' }
     if (config.apiKey && config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`
 
-    const base = config.baseUrl.replace(/\/+$/, '')
+    const base = apiBase(config.baseUrl)
     const response = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers,

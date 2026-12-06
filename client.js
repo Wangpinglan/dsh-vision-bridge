@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
       maxTokens: '最大生成 token',
       maxTokensHint: '单张图片描述的上限，默认 768',
       providers: '生效的 provider',
-      providersHint: '逗号分隔，例如 strata；留空表示按路由模态自动判定',
+      providersHint: '必填：逗号分隔的 provider 名，例如 strata。留空时只桥接「声明为纯文本」的路由；若模型声明了 image 但后端其实无视觉（如 llama.cpp 纯文本模型），必须在这里列出',
       fetchModels: '从端点拉取模型',
       fetching: '拉取中…',
       needBaseUrl: '先填写视觉服务地址',
@@ -68,7 +68,7 @@ window.__ModuleLoader__.load({
       maxTokens: 'Max tokens',
       maxTokensHint: 'Upper bound for one image description, default 768',
       providers: 'Bridged providers',
-      providersHint: 'Comma separated, e.g. strata; empty means auto-detect by route modalities',
+      providersHint: 'Required: comma-separated provider ids, e.g. strata. Empty bridges only routes declared text-only; a route that declares image but has no vision encoder (e.g. a llama.cpp text model) must be listed here',
       fetchModels: 'Fetch models from endpoint',
       fetching: 'Fetching…',
       needBaseUrl: 'Fill the endpoint first',
@@ -188,7 +188,9 @@ window.__ModuleLoader__.load({
         setFetching(true)
         setFetchError(null)
         try {
-          const response = await fetch(base.replace(/\/+$/, '') + '/models', { headers: { Accept: 'application/json' } })
+          const trimmed = base.replace(/\/+$/, '')
+          const apiBase = /\/v\d+(?:$|\/)/iu.test(trimmed) ? trimmed : trimmed + '/v1'
+          const response = await fetch(apiBase + '/models', { headers: { Accept: 'application/json' } })
           if (!response.ok) throw new Error('HTTP ' + response.status)
           const json = await response.json()
           const list = Array.isArray(json && json.data) ? json.data
