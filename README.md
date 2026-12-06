@@ -55,7 +55,7 @@ Agent 会调用 `plugin_manager` 的 `install_bundle` 完成安装（它会自�
 
 **包名**
 
-本插件尚未发布到 npm，`@wangpinlan/dsh-vision-bridge` 不能直接 `pnpm add`；请用上面的 Git 地址或本地目录安装。
+本插件已发布到 npm：`@wangpinlan/dsh-vision-bridge`（当前版本 0.1.0），可直接用 `dsh plugin add` 安装；上面的 Git 地址与本地目录用于开发或未发布版本。
 
 安装完成后，到 **插件 → 视觉桥接** 启用，并按下一节填写配置。
 
