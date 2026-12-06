@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "title": {
+    "en": "dsh-vision-bridge",
+    "zh": "视觉桥接"
+  },
+  "description": {
+    "en": "Give a text-only DSH model on-demand image reading through read_image.",
+    "zh": "让纯文本 DSH 模型通过 read_image 按需读图。"
+  },
+  "plugins": [
+    {
+      "name": "@wangpinglan/dsh-vision-bridge",
+      "title": {
+        "en": "Vision bridge",
+        "zh": "视觉桥接"
+      },
+      "description": {
+        "en": "Keep user images as thumbnails, replace them with placeholders at the request boundary, and answer read_image with a text description from an external vision model.",
+        "zh": "用户图片保留为缩略图；请求边界换成占位文字；read_image 由外部视觉模型返回文字描述。"
+      },
+      "icon": "https://raw.githubusercontent.com/wangpinglan/dsh-vision-bridge/main/icon.svg",
+      "author": "wangpinglan",
+      "homepage": "https://github.com/wangpinglan/dsh-vision-bridge",
+      "repository": {
+        "url": "https://github.com/wangpinglan/dsh-vision-bridge"
+      },
+      "metadata": {
+        "keywords": [
+          "vision",
+          "image",
+          "multimodal",
+          "read_image",
+          "qwen-vl"
+        ]
+      },
+      "dist-tags": {
+        "latest": "0.1.0"
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796584065,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wangpinglan/dsh-vision-bridge",
+            "commit": "f106b5236b9af3ef4a3a7bc43a9e81ddc36d5a4f"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.4"
+          }
+        }
+      ]
+    }
+  ]
+}
