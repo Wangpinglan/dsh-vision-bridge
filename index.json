@@ -48,7 +48,8 @@
           },
           "engines": {
             "dsh": "^0.2.3-alpha.4"
-          }
+          },
+          "commit": "a5fbd19dd09393aa1e9be8ba0d460f699101d816"
         }
       ]
     }
