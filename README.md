@@ -103,8 +103,8 @@ npm pack --dry-run
 
 ## Contributors
 
-- **Wangpinglan** — 作者、维护者
-- **DeepSeek Harness（deepseek-flash）** — 设计、实现、文档与调试协助
+- Wangpinglan
+- DeepSeek
 
 ## License
 
