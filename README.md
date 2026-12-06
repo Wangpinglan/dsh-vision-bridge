@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/social-1280x640.png" alt="dsh-vision-bridge — give a text-only model eyes" width="820">
+</p>
+
 # dsh-vision-bridge
 
 让**纯文本模型**在 DeepSeek Harness（DSH）里按需「看图」的插件。
