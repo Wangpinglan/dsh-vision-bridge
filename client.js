@@ -41,6 +41,9 @@ window.__ModuleLoader__.load({
       maxTokensHint: '单张图片描述的上限，默认 768',
       providers: '生效的 provider',
       providersHint: '必填：逗号分隔的 provider 名，例如 strata。留空时只桥接「声明为纯文本」的路由；若模型声明了 image 但后端其实无视觉（如 llama.cpp 纯文本模型），必须在这里列出',
+      required: '必填',
+      optional: '可选',
+      requiredNote: '标记为必填的项为空时插件不会生效（inert）；apiKey/prompt/maxTokens 可选。',
       fetchModels: '从端点拉取模型',
       fetching: '拉取中…',
       needBaseUrl: '先填写视觉服务地址',
@@ -69,6 +72,9 @@ window.__ModuleLoader__.load({
       maxTokensHint: 'Upper bound for one image description, default 768',
       providers: 'Bridged providers',
       providersHint: 'Required: comma-separated provider ids, e.g. strata. Empty bridges only routes declared text-only; a route that declares image but has no vision encoder (e.g. a llama.cpp text model) must be listed here',
+      required: 'Required',
+      optional: 'Optional',
+      requiredNote: 'The plugin stays inert while a required field is empty; apiKey, prompt and maxTokens are optional.',
       fetchModels: 'Fetch models from endpoint',
       fetching: 'Fetching…',
       needBaseUrl: 'Fill the endpoint first',
@@ -87,17 +93,17 @@ window.__ModuleLoader__.load({
     /** 字段定义（key 与 Config schema 同名）。 */
     function fieldSpecs(tr) {
       return [
-        { key: 'baseUrl', label: tr('baseUrl', 'Vision endpoint'), hint: tr('baseUrlHint', 'OpenAI-compatible /v1 base URL') },
-        { key: 'model', label: tr('model', 'Vision model'), hint: tr('modelHint', 'e.g. qwen3-vl-4b') },
-        { key: 'apiKey', label: tr('apiKey', 'API key'), hint: tr('apiKeyHint', 'Usually empty for a local llama-server') },
-        { key: 'prompt', label: tr('prompt', 'Description prompt'), hint: tr('promptHint', 'Leave empty to use the built-in prompt'), multiline: true },
-        { key: 'maxTokens', label: tr('maxTokens', 'Max tokens'), hint: tr('maxTokensHint', 'Upper bound for one image description, default 768') },
-        { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Comma separated, e.g. strata; empty means auto-detect by route modalities') },
+        { key: 'baseUrl', label: tr('baseUrl', 'Vision endpoint'), hint: tr('baseUrlHint', 'OpenAI-compatible /v1 base URL'), required: true },
+        { key: 'model', label: tr('model', 'Vision model'), hint: tr('modelHint', 'e.g. qwen3-vl-4b'), required: true },
+        { key: 'apiKey', label: tr('apiKey', 'API key'), hint: tr('apiKeyHint', 'Usually empty for a local llama-server'), required: false },
+        { key: 'prompt', label: tr('prompt', 'Description prompt'), hint: tr('promptHint', 'Leave empty to use the built-in prompt'), required: false, multiline: true },
+        { key: 'maxTokens', label: tr('maxTokens', 'Max tokens'), hint: tr('maxTokensHint', 'Upper bound for one image description, default 768'), required: false },
+        { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Comma separated, e.g. strata; empty means auto-detect by route modalities'), required: true },
       ]
     }
 
     /** 单个文本字段。 */
-    function TextField({ field, value, onChange, multiline }) {
+    function TextField({ field, value, onChange, multiline, tr }) {
       const style = { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }
       const input = {
         padding: '6px 8px',
@@ -113,7 +119,19 @@ window.__ModuleLoader__.load({
       const control = multiline
         ? h('textarea', { value, rows: 3, style: { ...input, resize: 'vertical' }, onChange: e => onChange(e.target.value) })
         : h('input', { value, style: input, onChange: e => onChange(e.target.value) })
-      return h('label', { style }, h('span', { style: { fontSize: 12, opacity: 0.85 } }, field.label), control,
+      // 必填/可选徽标：必填红底红字，可选灰底淡字。
+      const badge = h('span', {
+        style: {
+          marginLeft: 6,
+          fontSize: 10.5,
+          padding: '1px 5px',
+          borderRadius: 4,
+          background: field.required ? 'rgba(198,40,40,.12)' : 'rgba(128,128,128,.12)',
+          color: field.required ? 'var(--dsh-danger, #c62828)' : 'inherit',
+          opacity: field.required ? 1 : 0.75,
+        },
+      }, field.required ? tr('required', 'Required') : tr('optional', 'Optional'))
+      return h('label', { style }, h('span', { style: { fontSize: 12, opacity: 0.85 } }, field.label, badge), control,
         field.hint ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, field.hint) : null)
     }
 
@@ -239,6 +257,7 @@ window.__ModuleLoader__.load({
             h(TextField, {
               field,
               value: text(field.key),
+              tr,
               onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
             }),
             modelExtra,
@@ -248,6 +267,7 @@ window.__ModuleLoader__.load({
             field,
             value: text(field.key),
             multiline: field.multiline === true,
+            tr,
             onChange: next => setDraft(prev => ({ ...prev, [field.key]: next })),
           })),
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
@@ -267,6 +287,7 @@ window.__ModuleLoader__.load({
           status === 'failed' ? h('span', { style: { fontSize: 12, color: 'var(--dsh-danger, #c62828)' } }, tr('failed', 'Save failed')) : null,
           writable ? null : h('span', { style: { fontSize: 12, opacity: 0.6 } }, tr('readOnly', 'This profile is not writable')),
         ),
+        h('p', { style: { fontSize: 11, opacity: 0.6, marginTop: 10 } }, tr('requiredNote', 'The plugin stays inert while a required field is empty.')),
       )
     }
 
