@@ -101,6 +101,11 @@ npm pack --dry-run
 | `cordis.patch.yml` | bundle 行声明 |
 | `locale/`、`docs/`、`icon.svg` | 展示资源 |
 
+## Contributors
+
+- **Wangpinglan** — 作者、维护者
+- **DeepSeek Harness（deepseek-flash）** — 设计、实现、文档与调试协助
+
 ## License
 
 MIT
