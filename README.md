@@ -33,6 +33,16 @@ https://github.com/Wangpinglan/dsh-vision-bridge
 
 必须是绝对路径，也可以加 `file:` 前缀。相对路径会被拒绝。
 
+**方式四：交给 Agent 装**
+
+把仓库地址直接发给 DSH 里的 Agent，说一句「装这个插件」：
+
+```
+https://github.com/Wangpinglan/dsh-vision-bridge
+```
+
+Agent 会调用 `plugin_manager` 的 `install_bundle` 完成安装（它会自己把地址转成 `git+https://...` 的安装 spec），装完还能顺手帮你启用、拉取模型和填配置。
+
 **包名**
 
 本插件尚未发布到 npm，`@wangpinglan/dsh-vision-bridge` 不能直接 `pnpm add`；请用上面的 Git 地址或本地目录安装。
