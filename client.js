@@ -38,7 +38,7 @@ window.__ModuleLoader__.load({
       prompt: '描述指令',
       promptHint: '模型没有自带指令时使用的默认提示词。模型可通过 read_image 的 prompt 参数按场景覆盖（如「只读文字」「检查布局」）；留空用内置默认',
       maxTokens: '最大生成 token',
-      maxTokensHint: '单张图片描述的上限，默认 768',
+      maxTokensHint: '描述输出的长度上限（token，约 1 字≈1 token）：128≈120 字、256≈240 字、384≈360 字（默认）、768≈750 字。本值不占图像 token，但「图像 token + 本值」要落在视觉服务的 CTX 内：1080p 截图约 1200 图像 token，配 384 需 CTX ≥ 2048。设太小会截断描述，设太大可能超出服务上下文。',
       providers: '生效的 provider',
       providersHint: '必填：勾选需要桥接的模型提供方。声明了 image 但后端其实无视觉的（如 llama.cpp 纯文本模型）必须勾上；一个都不勾时只桥接「声明为纯文本」的路由',
       providersLoadFailed: '读取模型提供方列表失败，可手动输入 provider id',
@@ -72,7 +72,7 @@ window.__ModuleLoader__.load({
       prompt: 'Description prompt',
       promptHint: 'Default prompt used when the calling model passes none. The model can override it per call through read_image’s prompt parameter (e.g. “read the text”, “check the layout”); leave empty for the built-in default',
       maxTokens: 'Max tokens',
-      maxTokensHint: 'Upper bound for one image description, default 768',
+      maxTokensHint: 'Upper bound on the description output (roughly 1 token per CJK character): 128≈120 chars, 256≈240, 384≈360 (default), 768≈750. It does not count toward image tokens, but image tokens + this value must fit the vision server CTX: a 1080p screenshot is ~1200 visual tokens, so 384 needs CTX ≥ 2048. Too small truncates the description; too large can exceed the server context.',
       providers: 'Bridged providers',
       providersHint: 'Required: tick the providers to bridge. A route that declares image input but has no vision encoder (e.g. a llama.cpp text model) must be ticked here; ticking nothing bridges only routes declared text-only',
       providersLoadFailed: 'Could not load the provider list; type provider ids manually',
@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
         { key: 'model', label: tr('model', 'Vision model'), hint: tr('modelHint', 'e.g. qwen3-vl-4b'), required: true },
         { key: 'apiKey', label: tr('apiKey', 'API key'), hint: tr('apiKeyHint', 'Usually empty for a local llama-server'), required: false },
         { key: 'prompt', label: tr('prompt', 'Description prompt'), hint: tr('promptHint', 'Leave empty to use the built-in prompt'), required: false, multiline: true },
-        { key: 'maxTokens', label: tr('maxTokens', 'Max tokens'), hint: tr('maxTokensHint', 'Upper bound for one image description, default 768'), required: false },
+        { key: 'maxTokens', label: tr('maxTokens', 'Max tokens'), hint: tr('maxTokensHint', 'Output token cap; add the image tokens to stay within the server CTX'), required: false },
         { key: 'providers', label: tr('providers', 'Bridged providers'), hint: tr('providersHint', 'Tick the providers to bridge'), required: true, placeholder: 'strata' },
       ]
     }

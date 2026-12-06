@@ -96,7 +96,7 @@ export const Config = Schema.object({
     .volatile(),
   maxTokens: Schema.natural()
     .min(64)
-    .description('单张图片描述的最大 token 数')
+    .description('单张图描述输出的最大 token 数（默认 384，约 1 字≈1 token）。它不占图像 token，但「图像 token + 本值」需 ≤ 视觉服务 CTX：1080p 截图约 1200 图像 token，配 384 需 CTX ≥ 2048。')
     .default(384)
     .volatile(),
   timeoutMs: Schema.natural()
