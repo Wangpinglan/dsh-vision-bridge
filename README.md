@@ -75,7 +75,7 @@ Agent 会调用 `plugin_manager` 的 `install_bundle` 完成安装（它会自�
 | `model` | 视觉模型名，例如 `qwen3-vl-4b`；填好 `baseUrl` 后可点「从端点拉取模型」自动列出候选 |
 | `apiKey` | 可选；本地 llama-server 通常留空 |
 | `prompt` | 可选；**默认提示词**。模型调用 `read_image` 时可传 `prompt` 参数按场景覆盖（如「只读文字」「检查布局」「描述主体」）；模型没传时用这里的默认值，并附上用户当前的问题 |
-| `maxTokens` | 单张图描述的最大 token 数，默认 384 |
+| `maxTokens` | 单张图描述的最大 token 数，默认 640 |
 | `providers` | 需要桥接的 provider 列表，例如 `strata` |
 
 **`providers` 很关键**：DSH 的 GUI 在 `hasImage` 时会检查当前路由的 `inputModalities`，声明不含 `image` 就拒绝上传。所以目标路由通常仍要声明 `input: [text, image]`（让 GUI 放行），再由本插件在请求边界把图换成文字。`providers` 留空时，插件只桥接「声明明确不含 image」的路由。

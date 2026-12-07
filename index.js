@@ -27,7 +27,7 @@
  * @module @local/dsh-vision-bridge
  */
 import { basename } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { access, copyFile, link, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
@@ -97,7 +97,7 @@ export const Config = Schema.object({
   maxTokens: Schema.natural()
     .min(64)
     .description('单张图描述输出的最大 token 数（默认 384，约 1 字≈1 token）。它不占图像 token，但「图像 token + 本值」需 ≤ 视觉服务 CTX：1080p 截图约 1200 图像 token，配 384 需 CTX ≥ 2048。')
-    .default(384)
+    .default(640)
     .volatile(),
   timeoutMs: Schema.natural()
     .min(1000)
@@ -314,6 +314,58 @@ async function describeBytes(config, data, mediaType, signal, modelPrompt, conte
 // read_image 变体
 // ---------------------------------------------------------------------------
 
+/** 媒体类型 → 预览扩展名。 */
+const PREVIEW_EXTENSION = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+}
+
+/**
+ * 给无扩展名的附件对象建一个带扩展名的硬链接（同卷、普通用户可用、不复制字节），
+ * 让 GUI 的预览器按扩展名选中图片渲染器；硬链接失败时回退成复制。
+ * @returns 可预览的路径，或 undefined（无法创建时）。
+ */
+async function previewPathOf(attachments, ref, mediaType, fallback) {
+  const host = hostPathOf(attachments, ref, undefined)
+  if (typeof host !== 'string' || host.length === 0) return fallback
+  const extension = PREVIEW_EXTENSION[mediaType]
+  if (extension === undefined) return fallback
+  const preview = `${host}.${extension}`
+  try {
+    await access(preview)
+    return preview
+  } catch {
+    // 尚未创建，继续。
+  }
+  try {
+    await link(host, preview)
+    return preview
+  } catch {
+    try {
+      await copyFile(host, preview)
+      return preview
+    } catch {
+      return fallback
+    }
+  }
+}
+
+/**
+ * 工具行「打开文件」用的真实路径：附件服务暴露的宿主机对象路径。
+ * 拿不到时退回调用参数（逻辑引用），不阻断描述。
+ */
+function hostPathOf(attachments, ref, fallback) {
+  try {
+    const p = attachments.imageHostPath?.(ref)
+    if (typeof p === 'string' && p.length > 0) return p
+  } catch {
+    // 老版本附件服务没有 imageHostPath，退回逻辑引用。
+  }
+  return fallback
+}
+
 /** 描述缓存的键：内容摘要 + 可能影响描述文本的配置。 */
 function visionCacheKey(digest, modelPrompt, config) {
   return `${digest}\u0000${modelPrompt}\u0000${config.prompt}\u0000${config.model}\u0000${config.baseUrl}`
@@ -357,6 +409,9 @@ function createReadImageTool(ctx, config, descriptionCache) {
               bytes: { type: 'number' },
               width: { type: 'number' },
               height: { type: 'number' },
+              // 附件服务给保存过的图带 display name；缺了它 additionalProperties:false
+              // 会拒绝整个 value（实测报 "value.image.name is not a declared property"）。
+              name: { type: 'string' },
             },
             required: ['attachmentId', 'mediaType', 'bytes', 'width', 'height'],
           },
@@ -373,6 +428,9 @@ function createReadImageTool(ctx, config, descriptionCache) {
         { type: 'text', text: value.description },
         { type: 'image', attachment: value.image },
       ],
+      // 持久化真实文件路径，让工具行的「打开文件」指向附件实体而不是
+      // `attachment:sha256:…` 逻辑引用。
+      presentationMeta: (_args, value) => ({ path: value.path }),
     },
     // 读附件/本地文件，与目标机器无关。
     environment: 'independent',
@@ -388,9 +446,12 @@ function createReadImageTool(ctx, config, descriptionCache) {
       if (digest !== undefined) {
         const ref = findAttachmentRef(exec.agent?.session, digest)
         if (ref === undefined) throw new Error(`no image attachment matches "${filePath}"`)
+        // 附件的 mediaType 直接取自事件里的引用，预览链接要在读字节前建好
+        // （缓存命中时也保证链接存在）。
+        const displayPath = await previewPathOf(attachments, ref, ref.mediaType ?? 'image/png', filePath)
         const cacheKey = visionCacheKey(digest, modelPrompt, config)
         const cached = descriptionCache.get(cacheKey)
-        if (cached !== undefined) return { path: filePath, description: cached, image: ref }
+        if (cached !== undefined) return { path: displayPath, description: cached, image: ref }
         let stored
         try {
           stored = await attachments.readImage(ref, exec.signal)
@@ -401,7 +462,7 @@ function createReadImageTool(ctx, config, descriptionCache) {
         const description = await describeBytes(config, stored.data, mediaType, exec.signal, modelPrompt, latestUserQuestion(exec.agent?.session))
         if (description === null) throw new Error('the vision model returned no description; check that the local vision server is running')
         descriptionCache.set(cacheKey, description)
-        return { path: filePath, description, image: ref }
+        return { path: displayPath, description, image: ref }
       }
 
       // 2) 普通文件路径：读出字节、落成附件（内容寻址幂等），再转述。
