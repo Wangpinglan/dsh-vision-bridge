@@ -35,12 +35,22 @@
         ]
       },
       "dist-tags": {
-        "latest": "0.1.0"
+        "latest": "0.1.6"
       },
       "versions": [
         {
           "version": "0.1.5",
           "publishTimestamp": 1796601930,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.4"
+          }
+        },
+        {
+          "version": "0.1.6",
+          "publishTimestamp": 1796606973,
           "source": {
             "type": "npm"
           },

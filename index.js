@@ -46,7 +46,8 @@ import {
 const DEFAULT_PROMPT =
   '你是图像描述助手。一个看不到图的助手会拿你的描述来回答用户，请用简体中文客观、完整地描述这张图片。\n' +
   '请覆盖：1) 画面主体、布局与各部分相对位置；2) 图中出现的所有文字，逐字转写并说明大致位置；\n' +
-  '3) 若下方附有用户当前的问题或目标，优先回答用户关心的部分。'
+  '3) 若下方附有用户当前的问题或目标，优先回答用户关心的部分。\n' +
+  '用要点式表达，总篇幅控制在 350 字左右；信息多时优先给出最重要的 5 条，不要为求全而写成流水账。'
 
 /**
  * 注入系统提示的读图约定。请求边界换出来的占位文字本身已带调用提示，
@@ -166,13 +167,6 @@ async function isTargetSelection(provider, model, config, llm, signal) {
   }
 }
 
-/** 当前 agent 所在路由是否需要桥接。 */
-async function isTargetAgent(agent, config, llm, signal) {
-  const selection = agent?.model?.current?.()
-  if (selection === undefined) return false
-  return isTargetSelection(selection.provider, selection.model, config, llm, signal)
-}
-
 // ---------------------------------------------------------------------------
 // 通用工具
 // ---------------------------------------------------------------------------
@@ -268,7 +262,7 @@ function apiBase(raw) {
  * 请求同时受调用方取消信号与 `timeoutMs` 约束。
  * @returns 转述文字；失败返回 null。
  */
-async function describeBytes(config, data, mediaType, signal, modelPrompt, contextText) {
+export async function describeBytes(config, data, mediaType, signal, modelPrompt, contextText) {
   try {
     const base64 = Buffer.from(data).toString('base64')
     const dataUrl = `data:${mediaType};base64,${base64}`
@@ -303,8 +297,15 @@ async function describeBytes(config, data, mediaType, signal, modelPrompt, conte
     })
     if (!response.ok) return null
     const json = await response.json()
-    const text = json?.choices?.[0]?.message?.content
-    return typeof text === 'string' && text.trim() ? text.trim() : null
+    const choice = json?.choices?.[0]
+    const text = choice?.message?.content
+    if (typeof text !== 'string' || !text.trim()) return null
+    const trimmed = text.trim()
+    // 输出达到 max_tokens 时服务端返回 finish_reason=length。描述本身就是
+    // 半截的，必须让模型知道，否则它会拿半截描述当完整事实回答。
+    return choice?.finish_reason === 'length'
+      ? `${trimmed}\n\n[描述已到输出上限被截断；若还缺信息，请再次调用 read_image，用更聚焦的 prompt 只问缺的部分。]`
+      : trimmed
   } catch {
     return null
   }
@@ -507,6 +508,8 @@ export function apply(ctx, config) {
   const tool = createReadImageTool(ctx, settings, createLruCache(200))
   /** 已经安装过变体的 agent；判定失败时不标记，便于模型切换后补装。 */
   const installed = new WeakSet()
+  /** 每个 agent 的变体卸载器：模型切到非目标路由时恢复内置 read_image。 */
+  const uninstallers = new WeakMap()
 
   // --- 请求边界：包装 prepareCall，在 adapter 收到请求前替换 image 块 ---
   if (llm !== undefined && typeof llm.prepareCall === 'function') {
@@ -531,31 +534,59 @@ export function apply(ctx, config) {
   /** 为目标 agent 安装 read_image 变体与读图约定（同步、幂等）。 */
   function install(agent) {
     if (installed.has(agent)) return true
+    let active = true
+    const teardown = [() => { active = false }]
     try {
       if (agent.ctx.get('tools') === undefined) return false
       try {
-        agent.ctx.tools.register(tool)
+        teardown.push(agent.ctx.tools.register(tool))
       } catch {
         // 同 scope 已有同名注册时静默跳过。
       }
       try {
         agent.ctx.inject(['systemPrompt'], (scoped) => {
-          scoped.effect(
+          if (!active) return
+          teardown.push(scoped.effect(
             () => scoped.systemPrompt.section({
               name: 'vision-bridge',
               order: 900,
               text: PROMPT_GUIDE,
             }),
             'vision-bridge.prompt-section',
-          )
+          ))
         })
       } catch {
         // 没有 systemPrompt 服务时仅保留工具变体。
       }
       installed.add(agent)
+      // 卸载时按注册顺序反向清理：停止补装、撤工具、撤提示段落。
+      uninstallers.set(agent, () => {
+        for (const dispose of teardown.splice(0)) {
+          try {
+            dispose()
+          } catch {
+            // 已经失效的注册不阻塞卸载。
+          }
+        }
+      })
       return true
     } catch {
       return false
+    }
+  }
+
+  /** 撤销目标 agent 的变体，让 DSH 内置 read_image 重新生效。 */
+  function uninstall(agent) {
+    if (!installed.has(agent)) return
+    installed.delete(agent)
+    const dispose = uninstallers.get(agent)
+    uninstallers.delete(agent)
+    if (dispose !== undefined) {
+      try {
+        dispose()
+      } catch {
+        // 卸载失败不影响会话继续运行。
+      }
     }
   }
 
@@ -571,34 +602,45 @@ export function apply(ctx, config) {
     return install(agent)
   }
 
-  /** 幂等地为目标 agent 安装变体；provider 名单为空时按路由声明的模态判定。 */
-  async function ensureInstalled(agent, signal) {
-    if (installed.has(agent)) return
-    if (installIfListed(agent)) return
-    if (settings.providers.length > 0) return
+  /**
+   * 当前 agent 路由是否需要桥接：名单非空时只认字符串命中，名单为空时
+   * 按路由声明的模态判定。每次都读取当前模型选择，切换模型后立即生效。
+   */
+  async function shouldBridge(agent, signal) {
+    const selection = agent.model?.current?.()
+    if (selection === undefined) return false
+    if (settings.providers.length > 0) return settings.providers.includes(selection.provider)
+    return isTargetSelection(selection.provider, selection.model, settings, llm, signal)
+  }
+
+  /**
+   * 让目标 agent 的变体与当前路由保持一致：命中则安装，切换走后卸载。
+   * 模型选择在会话中途切换不会重建 agent，所以每步都对齐一次。
+   */
+  async function syncInstallation(agent, signal) {
     try {
-      if (!(await isTargetAgent(agent, settings, llm, signal))) return
-      install(agent)
+      if (await shouldBridge(agent, signal)) install(agent)
+      else uninstall(agent)
     } catch {
-      // 任何意外都不影响会话继续运行。
+      // 判定失败时保持现状，避免误卸正在使用的变体。
     }
   }
 
-  // 新建/恢复会话时立即判定（名单命中时同步装好）；模型选择在会话中途切换时由 pre-step 补装。
+  // 新建/恢复会话时立即判定（名单命中时同步装好）；模型选择在会话中途切换时由 pre-step 对齐。
   ctx.on('agent/created', ({ agent, signal }) => {
     if (installIfListed(agent)) return undefined
-    return ensureInstalled(agent, signal)
+    return syncInstallation(agent, signal)
   })
   ctx.on('agent/pre-step', async (payload, next) => {
-    if (!installIfListed(payload.agent)) await ensureInstalled(payload.agent, payload.signal)
+    await syncInstallation(payload.agent, payload.signal)
     return next()
   })
 
-  // 插件重载时，已存在的会话不会重新触发 agent/created：遍历补装一次。
+  // 插件重载时，已存在的会话不会重新触发 agent/created：遍历对齐一次。
   try {
     const agents = ctx.get('agents')
     if (agents !== undefined && typeof agents.list === 'function') {
-      for (const agent of agents.list()) void ensureInstalled(agent)
+      for (const agent of agents.list()) void syncInstallation(agent)
     }
   } catch {
     // agents 服务不可用时不补装，行为等同插件未启用。
