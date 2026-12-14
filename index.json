@@ -35,7 +35,7 @@
         ]
       },
       "dist-tags": {
-        "latest": "0.1.6"
+        "latest": "0.1.7"
       },
       "versions": [
         {
@@ -56,6 +56,16 @@
           },
           "engines": {
             "dsh": "^0.2.3-alpha.4"
+          }
+        },
+        {
+          "version": "0.1.7",
+          "publishTimestamp": 1797214002,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "^0.3.0-alpha.1"
           }
         }
       ]

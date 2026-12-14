@@ -1,6 +1,6 @@
 {
   "name": "@wangpinlan/dsh-vision-bridge",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Let a text-only DSH model read images on demand through a per-agent read_image variant backed by an external OpenAI-compatible vision model",
   "license": "MIT",
   "author": "wangpinlan",
@@ -48,10 +48,10 @@
     "test": "node --import ./test/setup.mjs --test test/"
   },
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": "^0.3.0-alpha.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": ">=0.2.3-alpha.4",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-alpha.1",
     "@deepseek-ai/schemastery": "^3.18.4"
   },
   "dsh": {

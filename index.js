@@ -433,8 +433,8 @@ function createReadImageTool(ctx, config, descriptionCache) {
       // `attachment:sha256:…` 逻辑引用。
       presentationMeta: (_args, value) => ({ path: value.path }),
     },
-    // 读附件/本地文件，与目标机器无关。
-    environment: 'independent',
+    // 读附件/本地文件，与目标机器无关（DSH 0.3 起该字段名为 host）。
+    host: 'independent',
     async execute(args, exec) {
       const filePath = typeof args?.file_path === 'string' ? args.file_path.trim() : ''
       if (filePath.length === 0) throw new Error('file_path must be a non-empty string')

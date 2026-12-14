@@ -24,7 +24,10 @@ function harness({ providers = [], modalitiesByProvider = {} } = {}) {
     }),
   }
   const tools = {
-    register() {
+    /** @type {object | undefined} */
+    last: undefined,
+    register(tool) {
+      this.last = tool
       counts.registered += 1
       return () => { counts.disposed += 1 }
     },
@@ -58,8 +61,16 @@ function harness({ providers = [], modalitiesByProvider = {} } = {}) {
   const preStep = async () => listeners['agent/pre-step']({ agent, signal: new AbortController().signal }, () => {})
   const select = next => { selection = next }
 
-  return { counts, created, preStep, select }
+  return { counts, created, preStep, select, tools }
 }
+
+test('the registered read_image declares host independent and drops the retired environment field', async () => {
+  const { tools, created } = harness({ providers: ['strata'] })
+
+  await created()
+  assert.equal(tools.last.host, 'independent')
+  assert.equal(Object.hasOwn(tools.last, 'environment'), false)
+})
 
 test('listed provider installs the variant on creation and uninstalls it after the model switches away', async () => {
   const { counts, created, preStep, select } = harness({ providers: ['strata'] })
